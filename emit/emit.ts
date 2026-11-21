@@ -599,17 +599,17 @@ namespace $ {
 				return out
 			}
 
+			if( op === 'get' ) {
+				push( `wire_val ${ out } = wire_list_get( ${ this.type( type ) }, ${ list }, ${ this.expr( expr.args[0], ctx ) }.i );` )
+				return out
+			}
+
 			const fn = this.method( ctx, expr.args[0] )
 			const head = `${ this.type( type ) }, ${ list }, ${ fn.owner }, ${ fn.descriptor }`
 			const value_of = ( index: number, target: Type )=> this.coerce( ctx, this.expr( expr.args[ index ], ctx ), this.of( expr.args[ index ] ), target )
 
 			switch( op ) {
 				case 'map': push( `wire_val ${ out } = wire_list_map( ${ head } );` ); break
-			if( op === 'get' ) {
-				push( `wire_val ${ out } = wire_list_get( ${ this.type( type ) }, ${ list }, ${ this.expr( expr.args[0], ctx ) }.i );` )
-				return out
-			}
-
 				case 'fold': push( `wire_val ${ out } = wire_list_fold( ${ head }, ${ value_of( 1, fn.value ) } );` ); break
 				case 'sort': push( `wire_val ${ out } = wire_list_sort( ${ head } );` ); break
 				case 'find': {

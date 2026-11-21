@@ -676,12 +676,6 @@ wire_val wire_list_sum( wire_val list ) {
 	return ( wire_val ){ .i = sum };
 }
 
-int64_t wire_list_size( wire_val list ) {
-	return ( ( wire_list* ) list.box )->len;
-}
-
-wire_val wire_list_join( wire_val list, wire_val separator ) {
-	wire_list* own = ( wire_list* ) list.box;
 wire_val wire_list_get( const wire_type* type, wire_val list, int64_t index ) {
 	wire_list* own = ( wire_list* ) list.box;
 	if( index < 0 || index >= own->len ) return ( wire_val ){ .box = NULL };
@@ -689,6 +683,12 @@ wire_val wire_list_get( const wire_type* type, wire_val list, int64_t index ) {
 	return wire_some_new( type, own->items[ index ] );
 }
 
+int64_t wire_list_size( wire_val list ) {
+	return ( ( wire_list* ) list.box )->len;
+}
+
+wire_val wire_list_join( wire_val list, wire_val separator ) {
+	wire_list* own = ( wire_list* ) list.box;
 	wire_buf buf = { 0 };
 	for( int64_t i = 0; i < own->len; ++i ) {
 		if( i ) wire_buf_text( &buf, separator );

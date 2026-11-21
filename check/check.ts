@@ -762,6 +762,13 @@ namespace $ {
 			if( !Object.hasOwn( arity, name ) ) return this.fail( expr.callee.span, `List has no ${ name }` )
 			if( expr.args.length !== arity[ name ] ) return this.fail( expr.span, `${ name } takes ${ arity[ name ] } args` )
 
+			if( name === 'get' ) {
+				const index = this.expr( expr.args[0], scope )
+				if( !fits( index, int ) ) this.fail( expr.args[0].span, `Expected int, got ${ show( index ) }` )
+				this.refs.set( expr, { kind: 'list', op: name } )
+				return maybe( target.item )
+			}
+
 			if( name === 'join' ) {
 				if( !fits( target.item, text ) ) return this.fail( expr.callee.span, `Can't join ${ show( target ) }` )
 				const separator = this.expr( expr.args[0], scope )
@@ -784,13 +791,6 @@ namespace $ {
 			switch( name ) {
 
 				case 'map': return list( result )
-			if( name === 'get' ) {
-				const index = this.expr( expr.args[0], scope )
-				if( !fits( index, int ) ) this.fail( expr.args[0].span, `Expected int, got ${ show( index ) }` )
-				this.refs.set( expr, { kind: 'list', op: name } )
-				return maybe( target.item )
-			}
-
 
 				case 'sort':
 					if( ![ 'int', 'float', 'text' ].includes( result.kind ) ) return this.fail( expr.args[0].span, `Can't sort by ${ show( result ) }` )

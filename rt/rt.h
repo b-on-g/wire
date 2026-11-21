@@ -203,6 +203,7 @@ wire_val wire_list_upsert( const wire_type* type, wire_val list, wire_obj* owner
 wire_val wire_list_drop( const wire_type* type, wire_val list, wire_obj* owner, const wire_member* member, wire_val key );
 wire_val wire_list_fold( const wire_type* type, wire_val list, wire_obj* owner, const wire_member* member, wire_val init );
 wire_val wire_list_sort( const wire_type* type, wire_val list, wire_obj* owner, const wire_member* member );
+wire_val wire_list_get( const wire_type* type, wire_val list, int64_t index );
 wire_val wire_list_sum( wire_val list );
 int64_t wire_list_size( wire_val list );
 wire_val wire_list_join( wire_val list, wire_val separator );
@@ -245,7 +246,6 @@ WIRE_INLINE wire_val wire_list_drop_pure( const wire_type* type, wire_val list, 
 }
 
 wire_obj* wire_obj_new( const wire_class* cls, bool root );
-wire_val wire_list_get( const wire_type* type, wire_val list, int64_t index );
 void wire_obj_capture( wire_obj* obj, wire_obj* owner, int len, const wire_type* const* types, const wire_val* values );
 void wire_obj_destroy( wire_obj* obj );
 
