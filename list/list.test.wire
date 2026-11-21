@@ -1,0 +1,43 @@
+object $bog_wire_list_test {
+
+	names() {
+		return [ "a", "b", "c" ]
+	}
+
+	maybes(): list int? {
+		return [ 1, none, 3 ]
+	}
+
+	empty(): list int {
+		return []
+	}
+
+	nth( index: int ) {
+		return names.get( index )
+	}
+
+	action reads_by_index() {
+		assert( names.get( 0 ) == "a" )
+		assert( names.get( 2 ) == "c" )
+		assert( ( names.get( 1 ) ?? "" ) + "!" == "b!" )
+	}
+
+	action none_outside_bounds() {
+		assert( names.get( 3 ) == none )
+		assert( names.get( -1 ) == none )
+		assert( empty.get( 0 ) == none )
+		assert( nth( 9 ) == none )
+	}
+
+	action maybe_items_stay_flat() {
+		assert( maybes.get( 0 ) == 1 )
+		assert( maybes.get( 1 ) == none )
+		assert( maybes.get( 5 ) == none )
+	}
+
+	action index_is_computed() {
+		assert( names.get( names.size - 1 ) == "c" )
+		assert( [ [ 1, 2 ], [ 3 ] ].get( 1 )?.size == 1 )
+	}
+
+}

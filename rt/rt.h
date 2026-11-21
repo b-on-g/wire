@@ -203,6 +203,7 @@ int64_t wire_list_size( wire_val list );
 wire_val wire_list_join( wire_val list, wire_val separator );
 
 wire_obj* wire_obj_new( const wire_class* cls, bool root );
+wire_val wire_list_get( const wire_type* type, wire_val list, int64_t index );
 void wire_obj_capture( wire_obj* obj, wire_obj* owner, int len, const wire_type* const* types, const wire_val* values );
 void wire_obj_destroy( wire_obj* obj );
 

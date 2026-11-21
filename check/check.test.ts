@@ -207,6 +207,22 @@ namespace $ {
 			] )
 		},
 
+		'list get takes index and gives maybe'() {
+			$mol_assert_equal( errors(
+				'object $bog_wire_check_x {',
+				'	items: list int',
+				'	ok() { return items.get( 0 ) ?? 1 }',
+				'	bad_index() { return items.get( "a" ) }',
+				'	bad_arity() { return items.get() }',
+				'	bad_use() { return items.get( 0 ) + 1 }',
+				'}',
+			), [
+				'Expected int, got text @4',
+				'get takes 1 args @5',
+				"Can't apply + to int? and int @6",
+			] )
+		},
+
 		'records need all fields'() {
 			$mol_assert_equal( errors(
 				'type $bog_wire_check_item {',
