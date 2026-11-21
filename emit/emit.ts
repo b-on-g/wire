@@ -68,6 +68,8 @@ namespace $ {
 
 		temps = 0
 
+		unwrapped = new Map< Expr, string >()
+
 		sites = 0
 
 		type_names = new Map< string, string >()
@@ -288,6 +290,9 @@ namespace $ {
 		}
 
 		expr( expr: Expr, ctx: Ctx ): string {
+			const known = this.unwrapped.get( expr )
+			if( known ) return known
+
 			const type = this.of( expr )
 			const out = this.temp()
 			const push = ( line: string )=> ctx.lines.push( line )
@@ -487,9 +492,35 @@ namespace $ {
 			ctx.lines.push( `}` )
 		}
 
+		maybe_call( expr: Call, callee: Field, ctx: Ctx, out: string ): string {
+			const push = ( line: string )=> ctx.lines.push( line )
+			const target = this.expr( callee.target, ctx )
+			const plain = this.check.plain.get( expr )!
+			const wrapped = this.of( expr )
+
+			push( `wire_val ${ out } = { .box = NULL };` )
+			push( `if( ${ target }.box ) {` )
+			ctx.lines.push( ... this.block( ctx, ()=> {
+				const inner = this.temp()
+				push( `wire_val ${ inner } = ( ( wire_some* ) ${ target }.box )->value;` )
+				this.unwrapped.set( callee.target, inner )
+				this.check.types.set( expr, plain )
+				const value = this.call( expr, ctx, this.temp() )
+				this.check.types.set( expr, wrapped )
+				this.unwrapped.delete( callee.target )
+				push( `${ out } = ${ this.coerce( ctx, value, plain, wrapped ) };` )
+			} ) )
+			push( `}` )
+			return out
+		}
+
 		call( expr: Call, ctx: Ctx, out: string ): string {
 			const ref = this.check.refs.get( expr )!
 			const push = ( line: string )=> ctx.lines.push( line )
+
+			if( expr.callee.kind === 'field' && expr.callee.maybe && !this.unwrapped.has( expr.callee.target ) ) {
+				return this.maybe_call( expr, expr.callee, ctx, out )
+			}
 
 			if( ref.kind === 'assert' ) {
 				const value = this.expr( expr.args[0], ctx )

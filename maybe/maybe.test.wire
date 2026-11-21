@@ -1,0 +1,89 @@
+object $bog_wire_maybe_item {
+
+	name: text
+
+	shout( suffix: text ) {
+		return "{name}{suffix}"
+	}
+
+	count( from: int, to: int ) {
+		return to - from
+	}
+
+}
+
+object $bog_wire_maybe_test {
+
+	found( name: text ) {
+		return name == "x" ? $bog_wire_maybe_item() : none
+	}
+
+	word( text: text ) {
+		return text == "" ? none : text
+	}
+
+	numbers( key: text ) {
+		return key == "k" ? [ 1, 2, 3 ] : none
+	}
+
+	ages( key: text ) {
+		return key == "k" ? [ "bob": 30 ] : none
+	}
+
+	nested( index: int ) {
+		return [ [ 1, 2 ], [ 3 ] ].get( index )
+	}
+
+	hollow( index: int ) {
+		return [ [ none, 1 ] ].get( index )
+	}
+
+	double( n: int ) {
+		return n * 2
+	}
+
+	action calls_object_methods() {
+		assert( found( "x" )?.shout( "!" ) == "x!" )
+		assert( found( "y" )?.shout( "!" ) == none )
+		assert( found( "x" )?.count( 2, 5 ) == 3 )
+		assert( found( "y" )?.count( 2, 5 ) == none )
+	}
+
+	action calls_text_methods() {
+		assert( word( "abc" )?.slice( 1, 2 ) == "b" )
+		assert( word( "" )?.slice( 1, 2 ) == none )
+		assert( word( "abc" )?.find( "c" ) == 2 )
+		assert( word( "abc" )?.find( "z" ) == none )
+		assert( word( "a,b" )?.split( "," )?.get( 1 ) == "b" )
+		assert( word( "" )?.split( "," )?.get( 1 ) == none )
+	}
+
+	action calls_list_methods() {
+		assert( nested( 1 )?.get( 0 ) == 3 )
+		assert( nested( 5 )?.get( 0 ) == none )
+		assert( nested( 0 )?.map( double ) == [ 2, 4 ] )
+		assert( nested( 5 )?.map( double ) == none )
+		assert( numbers( "k" )?.find( double, 4 ) == 2 )
+		assert( numbers( "q" )?.find( double, 4 ) == none )
+	}
+
+	action calls_dict_methods() {
+		assert( ages( "k" )?.get( "bob" ) == 30 )
+		assert( ages( "k" )?.get( "eve" ) == none )
+		assert( ages( "q" )?.get( "bob" ) == none )
+		assert( ages( "k" )?.set( "eve", 1 ) == [ "bob": 30, "eve": 1 ] )
+		assert( ages( "q" )?.set( "eve", 1 ) == none )
+	}
+
+	action keeps_maybe_results_flat() {
+		assert( hollow( 0 )?.get( 0 ) == none )
+		assert( hollow( 0 )?.get( 1 ) == 1 )
+		assert( hollow( 1 )?.get( 1 ) == none )
+	}
+
+	action combines_with_coalesce() {
+		assert( ( found( "y" )?.shout( "!" ) ?? "none" ) == "none" )
+		assert( ( found( "x" )?.shout( "!" ) ?? "none" ) == "x!" )
+	}
+
+}

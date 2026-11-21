@@ -223,6 +223,36 @@ namespace $ {
 			] )
 		},
 
+		'method call through ?.'() {
+			$mol_assert_equal( errors(
+				'object $bog_wire_check_y {',
+				'	action run() {',
+				'	}',
+				'	size() { return 1 }',
+				'}',
+				'object $bog_wire_check_x {',
+				'	items: list int',
+				'	other(): $bog_wire_check_y? { return none }',
+				'	maybe_items() { return items.size > 0 ? items : none }',
+				'	ok() { return maybe_items?.get( 0 ) }',
+				'	ok_object() { return other?.size() }',
+				'	bad_never() { return items?.get( 0 ) }',
+				'	bad_name() { return maybe_items?.reduce( 1 ) }',
+				'	bad_use() { return maybe_items?.get( 0 ) + 1 }',
+				'	bad_plain() { return maybe_items.get( 0 ) }',
+				'	action go() {',
+				'		other?.run()',
+				'	}',
+				'}',
+			), [
+				'list int is never none, use . @12',
+				'List has no reduce @13',
+				"Can't apply + to int? and int @14",
+				'list int? may be none @15',
+				"Can't call run through ?. @17",
+			] )
+		},
+
 		'records need all fields'() {
 			$mol_assert_equal( errors(
 				'type $bog_wire_check_item {',

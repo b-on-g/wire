@@ -109,6 +109,8 @@ namespace $ {
 
 		types = new Map< Expr, Type >()
 
+		plain = new Map< Expr, Type >()
+
 		refs = new Map< Expr, Ref >()
 
 		scopes = new Map< Member, Scope >()
@@ -611,23 +613,37 @@ namespace $ {
 				return this.invoke( scope.owner, member, expr, scope )
 			}
 
-			if( callee.kind === 'field' && !callee.maybe ) {
+			if( callee.kind === 'field' ) {
 				const target = this.expr( callee.target, scope )
 				if( target.kind === 'error' ) return error
-				if( target.kind === 'list' ) return this.list_call( target, callee.name, expr, scope )
-				if( target.kind === 'text' ) return this.text_call( callee.name, expr, scope )
-				if( target.kind === 'dict' ) return this.dict_call( target, callee.name, expr, scope )
-				if( target.kind === 'object' ) {
-					const owner = this.decls.get( target.name ) as Owner
-					const member = this.member( owner, callee.name )
-					if( !member ) return this.fail( callee.span, `${ target.name } has no ${ callee.name }` )
-					return this.invoke( owner, member, expr, scope )
-				}
-				if( target.kind === 'maybe' ) return this.fail( callee.span, `${ show( target ) } may be none` )
-				return this.fail( callee.span, `${ show( target ) } has no ${ callee.name }` )
+				if( !callee.maybe ) return this.member_call( target, callee, expr, scope )
+
+				if( target.kind !== 'maybe' ) return this.fail( callee.span, `${ show( target ) } is never none, use .` )
+				const result = this.member_call( target.item, callee, expr, scope )
+				if( result.kind === 'error' ) return error
+
+				const ref = this.refs.get( expr )
+				if( ref?.kind === 'invoke' && ref.mode !== 'read' ) return this.fail( callee.span, `Can't call ${ callee.name } through ?.` )
+
+				this.plain.set( expr, result )
+				return maybe( result )
 			}
 
 			return this.fail( expr.span, 'Not callable' )
+		}
+
+		member_call( target: Type, callee: Extract< Expr, { kind: 'field' } >, expr: Extract< Expr, { kind: 'call' } >, scope: Scope ): Type {
+			if( target.kind === 'list' ) return this.list_call( target, callee.name, expr, scope )
+			if( target.kind === 'text' ) return this.text_call( callee.name, expr, scope )
+			if( target.kind === 'dict' ) return this.dict_call( target, callee.name, expr, scope )
+			if( target.kind === 'object' ) {
+				const owner = this.decls.get( target.name ) as Owner
+				const member = this.member( owner, callee.name )
+				if( !member ) return this.fail( callee.span, `${ target.name } has no ${ callee.name }` )
+				return this.invoke( owner, member, expr, scope )
+			}
+			if( target.kind === 'maybe' ) return this.fail( callee.span, `${ show( target ) } may be none` )
+			return this.fail( callee.span, `${ show( target ) } has no ${ callee.name }` )
 		}
 
 		dict_call( target: Extract< Type, { kind: 'dict' } >, name: string, expr: Extract< Expr, { kind: 'call' } >, scope: Scope ): Type {
