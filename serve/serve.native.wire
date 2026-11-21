@@ -1,0 +1,72 @@
+object $bog_wire_serve {
+
+	solid salt() {
+		return $bog_wire_salt()
+	}
+
+	solid seen( next?: int ) {
+		return next ?? 0
+	}
+
+	port() {
+		return ( stdin( 0 ) ?? "8080" ).int ?? 8080
+	}
+
+	verb() {
+		return request_method( seen ) ?? ""
+	}
+
+	path() {
+		return request_path( seen ) ?? ""
+	}
+
+	count() {
+		return ( request_body( seen ) ?? "" ).trim.int
+	}
+
+	id() {
+		return path.slice( 7, path.size )
+	}
+
+	ident( item: text ) {
+		return item
+	}
+
+	is_order() {
+		return verb == "POST" && path.slice( 0, 7 ) == "/order/" && id.size > 0 && count != none
+	}
+
+	is_free() {
+		return verb == "GET" && path == "/free"
+	}
+
+	known() {
+		return salt.orders.ids.find( ident, id ) != none
+	}
+
+	status() {
+		return is_order || is_free ? 200 : 404
+	}
+
+	answer() {
+		return is_free ? "{salt.balance.free}\n" : is_order ? "ok\n" : "not found\n"
+	}
+
+	action place() {
+		known ? salt.orders.order( id, count ?? 0 ) : none
+		known ? none : salt.orders.add( id, count ?? 0 )
+	}
+
+	action step() {
+		is_order ? place() : none
+		respond( seen, status, answer )
+		seen( seen + 1 )
+		after( step )
+	}
+
+	action main() {
+		serve( port )
+		step()
+	}
+
+}

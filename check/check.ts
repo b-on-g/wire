@@ -15,7 +15,8 @@ namespace $ {
 		| { kind: 'list', op: string }
 		| { kind: 'text', op: string }
 		| { kind: 'dict', op: string }
-		| { kind: 'assert' | 'print' | 'stdin' | 'file' | 'write' | 'exec' }
+		| { kind: 'assert' | 'print' | 'stdin' | 'file' | 'write' | 'exec' | 'serve' | 'respond' }
+		| { kind: 'request', field: 'method' | 'path' | 'body' }
 		| { kind: 'after', owner: string, member: string }
 		| { kind: 'invoke', owner: string, member: string, mode: 'read' | 'write' | 'action' }
 
@@ -90,7 +91,7 @@ namespace $ {
 
 	const prims = new Set([ 'int', 'float', 'bool', 'text' ])
 
-	const builtins = new Set([ 'assert', 'print', 'after', 'stdin', 'file', 'write', 'exec' ])
+	const builtins = new Set([ 'assert', 'print', 'after', 'stdin', 'file', 'write', 'exec', 'serve', 'respond', 'request_method', 'request_path', 'request_body' ])
 
 	export class $bog_wire_check {
 
@@ -539,6 +540,27 @@ namespace $ {
 				if( !fits( index, int ) ) this.fail( expr.args[0].span, `Expected int, got ${ show( index ) }` )
 				this.refs.set( expr, { kind: 'stdin' } )
 				return maybe( text )
+			}
+
+			if( builtin && callee.name.startsWith( 'request_' ) ) {
+				if( expr.args.length !== 1 ) return this.fail( expr.span, `${ callee.name } takes one int` )
+				const index = this.expr( expr.args[0], scope )
+				if( !fits( index, int ) ) this.fail( expr.args[0].span, `Expected int, got ${ show( index ) }` )
+				this.refs.set( expr, { kind: 'request', field: callee.name.slice( 8 ) as 'method' | 'path' | 'body' } )
+				return maybe( text )
+			}
+
+			if( builtin && ( callee.name === 'serve' || callee.name === 'respond' ) ) {
+				if( !scope.action ) return this.fail( expr.span, `${ callee.name } is allowed only in action` )
+				this.effects.add( expr )
+				const params = callee.name === 'serve' ? [ int ] : [ int, int, text ]
+				if( expr.args.length !== params.length ) return this.fail( expr.span, `${ callee.name } takes ${ params.map( show ).join( ' and ' ) }` )
+				params.forEach( ( param, index ) => {
+					const type = this.expr( expr.args[ index ], scope )
+					if( !fits( type, param ) ) this.fail( expr.args[ index ].span, `Expected ${ show( param ) }, got ${ show( type ) }` )
+				} )
+				this.refs.set( expr, { kind: callee.name } )
+				return bool
 			}
 
 			if( builtin && callee.name === 'file' ) {

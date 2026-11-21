@@ -156,6 +156,11 @@ bool wire_write( wire_val path, wire_val text );
 int64_t wire_exec( wire_val command, wire_val args );
 void wire_wait( void );
 wire_val wire_stdin( int64_t index );
+wire_val wire_request_method( int64_t index );
+wire_val wire_request_path( int64_t index );
+wire_val wire_request_body( int64_t index );
+bool wire_serve( int64_t port );
+bool wire_respond( int64_t index, int64_t status, wire_val body );
 
 wire_val wire_text_lit( const char* bytes, int64_t len );
 wire_val wire_text_cat( wire_val left, wire_val right );

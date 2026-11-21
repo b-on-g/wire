@@ -516,14 +516,20 @@ namespace $ {
 				return out
 			}
 
-			if( ref.kind === 'write' || ref.kind === 'exec' ) {
-				const args = expr.args.map( arg => this.expr( arg, ctx ) )
-				const field = ref.kind === 'write' ? 'b' : 'i'
+			if( ref.kind === 'write' || ref.kind === 'exec' || ref.kind === 'serve' || ref.kind === 'respond' ) {
+				const args = expr.args.map( ( arg, index ) => this.expr( arg, ctx ) + ( ref.kind === 'serve' || ref.kind === 'respond' && index < 2 ? '.i' : '' ) )
+				const field = ref.kind === 'exec' ? 'i' : 'b'
 				push( `wire_val ${ out };` )
 				push( `if( wire_effect() ) {` )
 				push( `\t${ out }.${ field } = wire_${ ref.kind }( ${ args.join( ', ' ) } );` )
 				push( `\twire_result_set( ${ out }.${ field } );` )
 				push( `} else ${ out }.${ field } = wire_result_get();` )
+				return out
+			}
+
+			if( ref.kind === 'request' ) {
+				const index = this.expr( expr.args[0], ctx )
+				push( `wire_val ${ out } = wire_request_${ ref.field }( ${ index }.i );` )
 				return out
 			}
 

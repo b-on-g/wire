@@ -6,6 +6,12 @@
 #ifdef _WIN32
 #include <process.h>
 #else
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <signal.h>
+#include <strings.h>
+#include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -1586,6 +1592,325 @@ static void stdin_pull( void ) {
 	ids_free( &waiters );
 }
 
+#ifndef _WIN32
+
+typedef struct {
+	int fd;
+	char* data;
+	size_t len;
+	size_t cap;
+} wire_conn;
+
+typedef struct {
+	int fd;
+	char* method;
+	char* path;
+	char* body;
+	size_t body_len;
+	bool answered;
+} wire_req;
+
+static struct {
+	int listener;
+	wire_conn* conns;
+	int conns_len;
+	wire_req* reqs;
+	int64_t reqs_len;
+	int64_t reqs_cap;
+	wire_ids waiters;
+	wire_obj* obj;
+} net = { -1 };
+
+static char* dup_n( const char* from, size_t len ) {
+	char* to = grow( NULL, len + 1 );
+	memcpy( to, from, len );
+	to[ len ] = 0;
+	return to;
+}
+
+static void net_read( const wire_val* keys, int field, wire_val* out ) {
+	int64_t index = keys[ 0 ].i;
+
+	if( index >= 0 && index < net.reqs_len ) {
+		wire_req* req = &net.reqs[ index ];
+		const char* bytes = field == 0 ? req->method : field == 1 ? req->path : req->body;
+		size_t len = field == 2 ? req->body_len : strlen( bytes );
+		*out = wire_some_new( &maybe_text_type, wire_text_lit( bytes, len ) );
+		return;
+	}
+
+	if( index < 0 || net.listener < 0 ) {
+		*out = ( wire_val ){ .box = NULL };
+		return;
+	}
+
+	ids_push( &net.waiters, rt.current );
+	wire_wait();
+}
+
+static void net_method_calc( wire_obj* self, const wire_val* keys, const wire_val* next, wire_val* out ) {
+	( void ) self;
+	( void ) next;
+	net_read( keys, 0, out );
+}
+
+static void net_path_calc( wire_obj* self, const wire_val* keys, const wire_val* next, wire_val* out ) {
+	( void ) self;
+	( void ) next;
+	net_read( keys, 1, out );
+}
+
+static void net_body_calc( wire_obj* self, const wire_val* keys, const wire_val* next, wire_val* out ) {
+	( void ) self;
+	( void ) next;
+	net_read( keys, 2, out );
+}
+
+static const wire_type* const net_keys[] = { &int_type };
+static const wire_member net_method_member = { "request_method", &maybe_text_type, false, 1, net_keys, net_method_calc, 0 };
+static const wire_member net_path_member = { "request_path", &maybe_text_type, false, 1, net_keys, net_path_calc, 1 };
+static const wire_member net_body_member = { "request_body", &maybe_text_type, false, 1, net_keys, net_body_calc, 2 };
+static const wire_class net_class = { "$bog_wire_net", 0, 3, 0 };
+
+static wire_val net_value( const wire_member* member, int64_t index ) {
+	if( !net.obj ) net.obj = wire_obj_new( &net_class, true );
+	wire_val key = { .i = index };
+	return wire_read( net.obj, member, &key, NULL );
+}
+
+wire_val wire_request_method( int64_t index ) {
+	return net_value( &net_method_member, index );
+}
+
+wire_val wire_request_path( int64_t index ) {
+	return net_value( &net_path_member, index );
+}
+
+wire_val wire_request_body( int64_t index ) {
+	return net_value( &net_body_member, index );
+}
+
+static void net_drop( int at ) {
+	close( net.conns[ at ].fd );
+	free( net.conns[ at ].data );
+	net.conns[ at ] = net.conns[ --net.conns_len ];
+}
+
+static const char* net_find( const char* data, size_t len, const char* part ) {
+	size_t size = strlen( part );
+	for( size_t i = 0; i + size <= len; ++i ) if( !memcmp( data + i, part, size ) ) return data + i;
+	return NULL;
+}
+
+static bool net_complete( wire_conn* conn ) {
+	const char* end = net_find( conn->data, conn->len, "\r\n\r\n" );
+	if( !end ) return false;
+
+	size_t head = end - conn->data;
+	size_t size = 0;
+	const char* line = net_find( conn->data, head, "\r\n" );
+
+	while( line && line < end ) {
+		line += 2;
+		if( line + 15 <= conn->data + head + 2 && !strncasecmp( line, "content-length:", 15 ) ) size = strtoul( line + 15, NULL, 10 );
+		line = net_find( line, end - line, "\r\n" );
+	}
+
+	if( conn->len < head + 4 + size ) return false;
+
+	const char* space = memchr( conn->data, ' ', head );
+	const char* rest = space ? space + 1 : conn->data + head;
+	const char* stop = memchr( rest, ' ', conn->data + head - rest );
+	const char* eol = net_find( conn->data, head, "\r\n" );
+	if( !stop || ( eol && stop > eol ) ) stop = eol ? eol : conn->data + head;
+
+	if( net.reqs_len == net.reqs_cap ) {
+		net.reqs_cap = net.reqs_cap * 2 + 16;
+		net.reqs = grow( net.reqs, sizeof( wire_req ) * net.reqs_cap );
+	}
+
+	wire_req* req = &net.reqs[ net.reqs_len++ ];
+	req->fd = conn->fd;
+	req->method = dup_n( conn->data, space ? space - conn->data : 0 );
+	req->path = dup_n( rest, stop - rest );
+	req->body = dup_n( conn->data + head + 4, size );
+	req->body_len = size;
+	req->answered = false;
+	return true;
+}
+
+static bool net_pump( bool with_stdin, bool* stdin_ready ) {
+	int count = 2 + net.conns_len;
+	struct pollfd* fds = grow( NULL, sizeof( struct pollfd ) * count );
+	fds[ 0 ].fd = net.listener;
+	fds[ 0 ].events = POLLIN;
+	fds[ 1 ].fd = with_stdin ? 0 : -1;
+	fds[ 1 ].events = POLLIN;
+	for( int i = 0; i < net.conns_len; ++i ) {
+		fds[ i + 2 ].fd = net.conns[ i ].fd;
+		fds[ i + 2 ].events = POLLIN;
+	}
+
+	int ready = poll( fds, count, -1 );
+	bool news = false;
+	if( ready < 0 ) {
+		free( fds );
+		return false;
+	}
+
+	if( fds[ 1 ].revents ) *stdin_ready = true;
+
+	int known = net.conns_len;
+	for( int i = known - 1; i >= 0; --i ) {
+		if( !fds[ i + 2 ].revents ) continue;
+		wire_conn* conn = &net.conns[ i ];
+		if( conn->len + 4096 > conn->cap ) {
+			conn->cap = conn->cap * 2 + 4096;
+			conn->data = grow( conn->data, conn->cap );
+		}
+		ssize_t got = recv( conn->fd, conn->data + conn->len, conn->cap - conn->len, 0 );
+		if( got <= 0 ) {
+			net_drop( i );
+			continue;
+		}
+		conn->len += got;
+		if( net_complete( conn ) ) {
+			free( conn->data );
+			net.conns[ i ] = net.conns[ --net.conns_len ];
+			news = true;
+		}
+	}
+
+	if( fds[ 0 ].revents & POLLIN ) {
+		int fd = accept( net.listener, NULL, NULL );
+		if( fd >= 0 ) {
+			net.conns = grow( net.conns, sizeof( wire_conn ) * ( net.conns_len + 1 ) );
+			net.conns[ net.conns_len++ ] = ( wire_conn ){ fd, NULL, 0, 0 };
+		}
+	}
+
+	free( fds );
+	return news;
+}
+
+static bool net_active( void ) {
+	return net.waiters.len > 0;
+}
+
+static bool net_step( void ) {
+	bool stdin_ready = false;
+	bool news = net_pump( input.waiters.len > 0, &stdin_ready );
+
+	if( stdin_ready ) stdin_pull();
+
+	if( news ) {
+		wire_ids waiters = ids_take( &net.waiters );
+		for( int i = 0; i < waiters.len; ++i ) mark( waiters.items[ i ], STALE );
+		ids_free( &waiters );
+	}
+
+	return news || stdin_ready;
+}
+
+static void net_done( void ) {
+	if( !net.obj ) return;
+	wire_obj_destroy( net.obj );
+	net.obj = NULL;
+}
+
+bool wire_serve( int64_t port ) {
+	if( net.listener >= 0 ) return false;
+
+	signal( SIGPIPE, SIG_IGN );
+	int fd = socket( AF_INET, SOCK_STREAM, 0 );
+	if( fd < 0 ) return false;
+
+	int on = 1;
+	setsockopt( fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on );
+
+	struct sockaddr_in addr = { 0 };
+	addr.sin_family = AF_INET;
+	addr.sin_addr.s_addr = htonl( INADDR_ANY );
+	addr.sin_port = htons( ( uint16_t ) port );
+
+	if( bind( fd, ( struct sockaddr* ) &addr, sizeof addr ) < 0 || listen( fd, 64 ) < 0 ) {
+		close( fd );
+		return false;
+	}
+
+	net.listener = fd;
+	return true;
+}
+
+bool wire_respond( int64_t index, int64_t status, wire_val body ) {
+	if( index < 0 || index >= net.reqs_len || net.reqs[ index ].answered ) return false;
+
+	wire_req* req = &net.reqs[ index ];
+	wire_text* own = ( wire_text* ) body.box;
+	const char* reason = status == 200 ? "OK" : status == 201 ? "Created" : status == 400 ? "Bad Request" : status == 404 ? "Not Found" : status == 405 ? "Method Not Allowed" : status == 500 ? "Internal Server Error" : "Status";
+
+	char head[ 256 ];
+	int size = snprintf( head, sizeof head, "HTTP/1.1 %d %s\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: %lld\r\nConnection: close\r\n\r\n", ( int ) status, reason, ( long long ) own->len );
+
+	bool ok = true;
+	const char* parts[ 2 ] = { head, own->bytes };
+	size_t sizes[ 2 ] = { ( size_t ) size, ( size_t ) own->len };
+	for( int i = 0; i < 2 && ok; ++i ) {
+		size_t done = 0;
+		while( done < sizes[ i ] ) {
+			ssize_t put = send( req->fd, parts[ i ] + done, sizes[ i ] - done, 0 );
+			if( put <= 0 ) {
+				ok = false;
+				break;
+			}
+			done += put;
+		}
+	}
+
+	close( req->fd );
+	req->answered = true;
+	return ok;
+}
+
+#else
+
+static bool net_active( void ) {
+	return false;
+}
+
+static bool net_step( void ) {
+	return false;
+}
+
+static void net_done( void ) {}
+
+wire_val wire_request_method( int64_t index ) {
+	( void ) index;
+	return ( wire_val ){ .box = NULL };
+}
+
+wire_val wire_request_path( int64_t index ) {
+	return wire_request_method( index );
+}
+
+wire_val wire_request_body( int64_t index ) {
+	return wire_request_method( index );
+}
+
+bool wire_serve( int64_t port ) {
+	( void ) port;
+	return false;
+}
+
+bool wire_respond( int64_t index, int64_t status, wire_val body ) {
+	( void ) index;
+	( void ) status;
+	( void ) body;
+	return false;
+}
+
+#endif
+
 void wire_sync( void ) {
 	reap();
 	for( int i = 0; i < rt.garbage_len; ++i ) box_free( rt.garbage[ i ] );
@@ -1775,6 +2100,11 @@ static void run( wire_obj* root, wire_action action ) {
 			continue;
 		}
 
+		if( suspended.len && net_active() ) {
+			if( net_step() ) while( suspended.len ) tasks_push( &tasks, tasks_pop( &suspended ) );
+			continue;
+		}
+
 		if( suspended.len && input.waiters.len ) {
 			stdin_pull();
 			while( suspended.len ) tasks_push( &tasks, tasks_pop( &suspended ) );
@@ -1787,6 +2117,7 @@ static void run( wire_obj* root, wire_action action ) {
 	}
 
 	wire_obj_destroy( root );
+	net_done();
 	wire_sync();
 }
 
