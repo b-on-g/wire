@@ -439,11 +439,60 @@ wire_val wire_record_get( wire_val record, int index ) {
 	return own->fields[ index ];
 }
 
-void wire_list_begin( wire_list_builder* builder, const wire_type* type ) {
-	wire_list* list = box_alloc( sizeof( wire_list ) + sizeof( wire_val ) * 4 );
+void wire_list_begin_cap( wire_list_builder* builder, const wire_type* type, int64_t cap ) {
+	wire_list* list = box_alloc( sizeof( wire_list ) + sizeof( wire_val ) * cap );
 	list->head.rc = 1;
 	list->head.type = type;
-	*builder = ( wire_list_builder ){ type, hold( type, ( wire_val ){ .box = &list->head }, NULL ), 4 };
+	*builder = ( wire_list_builder ){ type, hold( type, ( wire_val ){ .box = &list->head }, NULL ), cap };
+}
+
+void wire_list_begin( wire_list_builder* builder, const wire_type* type ) {
+	wire_list_begin_cap( builder, type, 4 );
+}
+
+void wire_list_run( wire_list_builder* builder, wire_val list, int64_t from, int64_t to ) {
+	if( to <= from ) return;
+	wire_list* own = ( wire_list* ) list.box;
+	wire_list* out = ( wire_list* ) scope.items[ builder->slot ].value.box;
+	int64_t count = to - from;
+	if( out->len + count > builder->cap ) {
+		while( out->len + count > builder->cap ) builder->cap = builder->cap * 2;
+		out = grow( out, sizeof( wire_list ) + sizeof( wire_val ) * builder->cap );
+		scope.items[ builder->slot ].value.box = &out->head;
+	}
+	memcpy( out->items + out->len, own->items + from, sizeof( wire_val ) * count );
+	if( boxed( builder->type->item ) ) {
+		for( int64_t i = from; i < to; ++i ) wire_retain( builder->type->item, own->items[ i ] );
+	}
+	out->len += count;
+}
+
+wire_val wire_list_same( const wire_type* type, wire_val list ) {
+	wire_retain( type, list );
+	return wire_keep( type, list );
+}
+
+wire_val wire_list_at( const wire_type* type, wire_val list, int64_t at ) {
+	if( at < 0 ) return ( wire_val ){ .box = NULL };
+	wire_list* own = ( wire_list* ) list.box;
+	if( type->item->kind == WIRE_MAYBE ) return own->items[ at ];
+	return wire_some_new( type, own->items[ at ] );
+}
+
+wire_val wire_list_upsert_at( const wire_type* type, wire_val list, int64_t at, wire_val value ) {
+	wire_list* own = ( wire_list* ) list.box;
+	if( at >= 0 && wire_eq( type->item, own->items[ at ], value ) ) return wire_list_same( type, list );
+	wire_list_builder builder;
+	wire_list_begin_cap( &builder, type, own->len + ( at < 0 ) );
+	if( at < 0 ) {
+		wire_list_run( &builder, list, 0, own->len );
+		wire_list_add( &builder, value );
+	} else {
+		wire_list_run( &builder, list, 0, at );
+		wire_list_add( &builder, value );
+		wire_list_run( &builder, list, at + 1, own->len );
+	}
+	return wire_list_end( &builder );
 }
 
 void wire_list_add( wire_list_builder* builder, wire_val item ) {
@@ -798,8 +847,12 @@ static void track( wire_id dep ) {
 	if( !get( rt.current ) ) return;
 	wire_id sub = rt.current;
 	if( same( sub, dep ) ) return;
-	if( !ids_has( &node_of( sub )->pubs, dep ) ) ids_push( &node_of( sub )->pubs, dep );
-	if( !ids_has( &node_of( dep )->subs, sub ) ) ids_push( &node_of( dep )->subs, sub );
+	wire_ids* pubs = &node_of( sub )->pubs;
+	wire_ids* subs = &node_of( dep )->subs;
+	bool linked = subs->len < pubs->len ? ids_has( subs, sub ) : ids_has( pubs, dep );
+	if( linked ) return;
+	ids_push( pubs, dep );
+	ids_push( subs, sub );
 }
 
 static void mark( wire_id start, wire_state state ) {

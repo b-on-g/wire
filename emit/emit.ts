@@ -476,7 +476,9 @@ namespace $ {
 			const ref = this.check.refs.get( arg ) as { owner: string, member: string }
 			const owner = arg.kind === 'field' ? `${ this.expr( arg.target, ctx ) }.obj` : 'self'
 			const { decl, member } = this.member( ref.owner, ref.member )
-			return { owner, descriptor: this.descriptor_of( decl.name, member.name ), value: this.check.value_type( decl, member ) }
+			const value = this.check.value_type( decl, member )
+			const scan = this.check.pure( member ) && [ 'int', 'bool', 'object' ].includes( value.kind ) ? `F_${ this.c( decl.name ) }__${ member.name }, ${ { int: 'WIRE_INT', bool: 'WIRE_BOOL', object: 'WIRE_OBJECT' }[ value.kind as 'int' ] }` : ''
+			return { owner, descriptor: this.descriptor_of( decl.name, member.name ), value, scan }
 		}
 
 		effect( ctx: Ctx, task: ()=> void ) {
@@ -610,12 +612,23 @@ namespace $ {
 
 				case 'fold': push( `wire_val ${ out } = wire_list_fold( ${ head }, ${ value_of( 1, fn.value ) } );` ); break
 				case 'sort': push( `wire_val ${ out } = wire_list_sort( ${ head } );` ); break
-				case 'find': push( `wire_val ${ out } = wire_list_find( ${ head }, ${ value_of( 1, fn.value ) } );` ); break
-				case 'drop': push( `wire_val ${ out } = wire_list_drop( ${ head }, ${ value_of( 1, fn.value ) } );` ); break
+				case 'find': {
+					const key = value_of( 1, fn.value )
+					if( fn.scan ) push( `wire_val ${ out } = wire_list_find_pure( ${ this.type( type ) }, ${ list }, ${ fn.owner }, ${ fn.scan }, ${ key } );` )
+					else push( `wire_val ${ out } = wire_list_find( ${ head }, ${ key } );` )
+					break
+				}
+				case 'drop': {
+					const key = value_of( 1, fn.value )
+					if( fn.scan ) push( `wire_val ${ out } = wire_list_drop_pure( ${ this.type( type ) }, ${ list }, ${ fn.owner }, ${ fn.scan }, ${ key } );` )
+					else push( `wire_val ${ out } = wire_list_drop( ${ head }, ${ key } );` )
+					break
+				}
 				case 'upsert': {
 					const item = ( type as { item: Type } ).item
 					const key = value_of( 1, fn.value )
-					push( `wire_val ${ out } = wire_list_upsert( ${ head }, ${ key }, ${ value_of( 2, item ) } );` )
+					if( fn.scan ) push( `wire_val ${ out } = wire_list_upsert_pure( ${ this.type( type ) }, ${ list }, ${ fn.owner }, ${ fn.scan }, ${ key }, ${ value_of( 2, item ) } );` )
+					else push( `wire_val ${ out } = wire_list_upsert( ${ head }, ${ key }, ${ value_of( 2, item ) } );` )
 					break
 				}
 			}

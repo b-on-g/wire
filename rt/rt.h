@@ -188,6 +188,11 @@ wire_val wire_record_new( const wire_type* type, const wire_val* fields );
 wire_val wire_record_get( wire_val record, int index );
 
 void wire_list_begin( wire_list_builder* builder, const wire_type* type );
+void wire_list_begin_cap( wire_list_builder* builder, const wire_type* type, int64_t cap );
+void wire_list_run( wire_list_builder* builder, wire_val list, int64_t from, int64_t to );
+wire_val wire_list_same( const wire_type* type, wire_val list );
+wire_val wire_list_at( const wire_type* type, wire_val list, int64_t at );
+wire_val wire_list_upsert_at( const wire_type* type, wire_val list, int64_t at, wire_val value );
 void wire_list_add( wire_list_builder* builder, wire_val item );
 void wire_list_add_all( wire_list_builder* builder, wire_val list );
 wire_val wire_list_end( wire_list_builder* builder );
@@ -201,6 +206,43 @@ wire_val wire_list_sort( const wire_type* type, wire_val list, wire_obj* owner, 
 wire_val wire_list_sum( wire_val list );
 int64_t wire_list_size( wire_val list );
 wire_val wire_list_join( wire_val list, wire_val separator );
+
+#define WIRE_INLINE static inline __attribute__(( always_inline ))
+
+WIRE_INLINE int64_t wire_scan( wire_val list, wire_obj* owner, wire_calc calc, wire_kind kind, wire_val key, int64_t from ) {
+	wire_list* own = ( wire_list* ) list.box;
+	int64_t len = own->len;
+	for( int64_t i = from; i < len; ++i ) {
+		wire_val out;
+		calc( owner, &own->items[ i ], NULL, &out );
+		if( kind == WIRE_BOOL ? out.b == key.b : out.i == key.i ) return i;
+	}
+	return -1;
+}
+
+WIRE_INLINE wire_val wire_list_find_pure( const wire_type* type, wire_val list, wire_obj* owner, wire_calc calc, wire_kind kind, wire_val key ) {
+	return wire_list_at( type, list, wire_scan( list, owner, calc, kind, key, 0 ) );
+}
+
+WIRE_INLINE wire_val wire_list_upsert_pure( const wire_type* type, wire_val list, wire_obj* owner, wire_calc calc, wire_kind kind, wire_val key, wire_val value ) {
+	return wire_list_upsert_at( type, list, wire_scan( list, owner, calc, kind, key, 0 ), value );
+}
+
+WIRE_INLINE wire_val wire_list_drop_pure( const wire_type* type, wire_val list, wire_obj* owner, wire_calc calc, wire_kind kind, wire_val key ) {
+	int64_t at = wire_scan( list, owner, calc, kind, key, 0 );
+	if( at < 0 ) return wire_list_same( type, list );
+	int64_t len = ( ( wire_list* ) list.box )->len;
+	wire_list_builder builder;
+	wire_list_begin_cap( &builder, type, len );
+	int64_t run = 0;
+	while( at >= 0 ) {
+		wire_list_run( &builder, list, run, at );
+		run = at + 1;
+		at = wire_scan( list, owner, calc, kind, key, run );
+	}
+	wire_list_run( &builder, list, run, len );
+	return wire_list_end( &builder );
+}
 
 wire_obj* wire_obj_new( const wire_class* cls, bool root );
 wire_val wire_list_get( const wire_type* type, wire_val list, int64_t index );
