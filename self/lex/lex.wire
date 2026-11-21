@@ -73,19 +73,21 @@ object $bog_wire_self_lex {
 		return text_step( source, at, depth, source.slice( at, at + 1 ) )
 	}
 
-	text_step( source: text, at: int, depth: int, char: text ): int =
-		char == "" || char == "\n" || char == "\"" && depth == 0 ? at
-		: char == "\\" ? text_end( source, at + 2, depth )
-		: char == "\{" ? text_end( source, at + 1, depth + 1 )
-		: char == "\}" ? text_end( source, at + 1, depth > 0 ? depth - 1 : 0 )
-		: char == "\"" ? text_end( source, quoted_end( source, at + 1 ) + 1, depth )
-		: text_end( source, at + 1, depth )
+	text_step( source: text, at: int, depth: int, char: text ): int {
+		return char == "" || char == "\n" || char == "\"" && depth == 0 ? at
+			: char == "\\" ? text_end( source, at + 2, depth )
+			: char == "\{" ? text_end( source, at + 1, depth + 1 )
+			: char == "\}" ? text_end( source, at + 1, depth > 0 ? depth - 1 : 0 )
+			: char == "\"" ? text_end( source, quoted_end( source, at + 1 ) + 1, depth )
+			: text_end( source, at + 1, depth )
+	}
 
-	punct_size( state: $bog_wire_self_lex_state ) =
-		state.puncts.get( state.source.slice( state.index, state.index + 3 ) )
-		?? state.puncts.get( state.source.slice( state.index, state.index + 2 ) )
-		?? state.puncts.get( state.source.slice( state.index, state.index + 1 ) )
-		?? 0
+	punct_size( state: $bog_wire_self_lex_state ) {
+		return state.puncts.get( state.source.slice( state.index, state.index + 3 ) )
+			?? state.puncts.get( state.source.slice( state.index, state.index + 2 ) )
+			?? state.puncts.get( state.source.slice( state.index, state.index + 1 ) )
+			?? 0
+	}
 
 	lexeme( state: $bog_wire_self_lex_state, kind: text, to: int ) {
 		return $bog_wire_self_lex_token{
@@ -153,46 +155,51 @@ object $bog_wire_self_lex {
 		return take( state, lexeme( state, kind, to ), to - state.index )
 	}
 
-	dollar( state: $bog_wire_self_lex_state ) =
-		name_end( state.source, state.index + 1 ) == state.index + 1
-		? fail( state, "Expected name after $" )
-		: word( state, "fqn", name_end( state.source, state.index + 1 ) )
+	dollar( state: $bog_wire_self_lex_state ) {
+		return name_end( state.source, state.index + 1 ) == state.index + 1
+			? fail( state, "Expected name after $" )
+			: word( state, "fqn", name_end( state.source, state.index + 1 ) )
+	}
 
 	quote( state: $bog_wire_self_lex_state ) {
 		return quote_close( state, text_end( state.source, state.index + 1, 0 ) )
 	}
 
-	quote_close( state: $bog_wire_self_lex_state, close: int ) =
-		state.source.slice( close, close + 1 ) == "\""
-		? take( state, $bog_wire_self_lex_token{
-			kind: "text"
-			text: state.source.slice( state.index + 1, close )
-			row: state.row
-			col: state.col
-			size: close - state.index + 1
-		}, close - state.index + 1 )
-		: fail( state, "Unclosed text" )
+	quote_close( state: $bog_wire_self_lex_state, close: int ) {
+		return state.source.slice( close, close + 1 ) == "\""
+			? take( state, $bog_wire_self_lex_token{
+				kind: "text"
+				text: state.source.slice( state.index + 1, close )
+				row: state.row
+				col: state.col
+				size: close - state.index + 1
+			}, close - state.index + 1 )
+			: fail( state, "Unclosed text" )
+	}
 
 	punct( state: $bog_wire_self_lex_state ) {
 		return punct_take( state, punct_size( state ) )
 	}
 
-	punct_take( state: $bog_wire_self_lex_state, size: int ) =
-		size > 0
-		? word( state, "punct", state.index + size )
-		: fail( state, "Unexpected \"{ state.source.slice( state.index, state.index + 1 ) == "\\" ? "\\\\" : state.source.slice( state.index, state.index + 1 ) }\"" )
+	punct_take( state: $bog_wire_self_lex_state, size: int ) {
+		return size > 0
+			? word( state, "punct", state.index + size )
+			: fail( state, "Unexpected \"{ state.source.slice( state.index, state.index + 1 ) == "\\" ? "\\\\" : state.source.slice( state.index, state.index + 1 ) }\"" )
+	}
 
-	scan( state: $bog_wire_self_lex_state, char: text ) =
-		char == "\n" ? space( state, state.row + 1, 1 )
-		: char == " " || char == "\t" || char == "\r" ? space( state, state.row, state.col + 1 )
-		: name_start( char ) ? word( state, "name", name_end( state.source, state.index ) )
-		: char == "$" ? dollar( state )
-		: digit( char ) ? word( state, "number", number_end( state.source, state.index ) )
-		: char == "\"" ? quote( state )
-		: punct( state )
+	scan( state: $bog_wire_self_lex_state, char: text ) {
+		return char == "\n" ? space( state, state.row + 1, 1 )
+			: char == " " || char == "\t" || char == "\r" ? space( state, state.row, state.col + 1 )
+			: name_start( char ) ? word( state, "name", name_end( state.source, state.index ) )
+			: char == "$" ? dollar( state )
+			: digit( char ) ? word( state, "number", number_end( state.source, state.index ) )
+			: char == "\"" ? quote( state )
+			: punct( state )
+	}
 
-	step( state: $bog_wire_self_lex_state, char: text ) =
-		state.index < state.resume || state.stop != none ? skip( state ) : scan( state, char )
+	step( state: $bog_wire_self_lex_state, char: text ) {
+		return state.index < state.resume || state.stop != none ? skip( state ) : scan( state, char )
+	}
 
 	show( token: $bog_wire_self_lex_token ) {
 		return "{token.kind} {token.row} {token.col} {token.size} {token.text}"
@@ -202,9 +209,10 @@ object $bog_wire_self_lex {
 		return source.chars.fold( step, start( source ) )
 	}
 
-	lines( source: text ) =
-		final( source ).stop == none
-		? [ ... final( source ).tokens.map( show ), "end {final( source ).row} {final( source ).col} 0 " ]
-		: [ "error {final( source ).row}:{final( source ).col} {final( source ).stop ?? ""}" ]
+	lines( source: text ) {
+		return final( source ).stop == none
+			? [ ... final( source ).tokens.map( show ), "end {final( source ).row} {final( source ).col} 0 " ]
+			: [ "error {final( source ).row}:{final( source ).col} {final( source ).stop ?? ""}" ]
+	}
 
 }
