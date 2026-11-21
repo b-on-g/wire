@@ -647,8 +647,8 @@ namespace $ {
 		}
 
 		dict_call( target: Extract< Type, { kind: 'dict' } >, name: string, expr: Extract< Expr, { kind: 'call' } >, scope: Scope ): Type {
-			if( name !== 'get' && name !== 'set' ) return this.fail( expr.callee.span, `Dict has no ${ name }` )
-			const arity = name === 'get' ? 1 : 2
+			if( name !== 'get' && name !== 'set' && name !== 'drop' ) return this.fail( expr.callee.span, `Dict has no ${ name }` )
+			const arity = name === 'set' ? 2 : 1
 			if( expr.args.length !== arity ) return this.fail( expr.span, `${ name } takes ${ arity } args` )
 
 			const key = this.expr( expr.args[0], scope )
@@ -657,6 +657,7 @@ namespace $ {
 			this.refs.set( expr, { kind: 'dict', op: name } )
 
 			if( name === 'get' ) return maybe( target.item )
+			if( name === 'drop' ) return target
 
 			const value = this.expr( expr.args[1], scope )
 			if( target.item.kind === 'never' ) return { kind: 'dict', key: target.key.kind === 'never' ? key : target.key, item: value }

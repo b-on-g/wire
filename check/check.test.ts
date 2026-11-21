@@ -395,7 +395,10 @@ namespace $ {
 				'	bad_get() { return ages.get( 1 ) }',
 				'	bad_set() { return ages.set( "a", "b" ) }',
 				'	mixed() { return [ "a": 1, 2: 3 ] }',
-				'	bad_op() { return ages.drop( "a" ) }',
+				'	bad_op() { return ages.clear( "a" ) }',
+				'	ok_drop() { return ages.drop( "a" ).size }',
+				'	bad_drop() { return ages.drop( 1 ) }',
+				'	bad_drop_arity() { return ages.drop() }',
 				'	bad_field() { return ages.values }',
 				'}',
 			), [
@@ -404,8 +407,10 @@ namespace $ {
 				'Expected text, got int @7',
 				'Expected int, got text @8',
 				'Expected text, got int @9',
-				'Dict has no drop @10',
-				'Dict has no values @11',
+				'Dict has no clear @10',
+				'Expected text, got int @12',
+				'drop takes 1 args @13',
+				'Dict has no values @14',
 			] )
 		},
 

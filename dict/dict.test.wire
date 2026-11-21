@@ -44,6 +44,28 @@ object $bog_wire_dict_test {
 		assert( [:].set( "x", 1 ).size == 1 )
 	}
 
+	action drop_gives_new_dict() {
+		assert( ages.drop( "bob" ).size == 2 )
+		assert( ages.drop( "bob" ).get( "bob" ) == none )
+		assert( ages.drop( "bob" ).get( "alice" ) == 25 )
+		assert( ages.drop( "bob" ).keys == [ "alice", "carol" ] )
+		assert( ages.size == 3 )
+		assert( ages.get( "bob" ) == 30 )
+	}
+
+	action drop_of_missing_key_changes_nothing() {
+		assert( ages.drop( "dave" ) == ages )
+		assert( empty.drop( "x" ) == empty )
+		assert( empty.drop( "x" ).size == 0 )
+	}
+
+	action drop_undoes_set() {
+		assert( ages.set( "dave", 7 ).drop( "dave" ) == ages )
+		assert( [ "a": 1 ].drop( "a" ) == empty )
+		assert( [ "a": 1 ].drop( "a" ).drop( "a" ).size == 0 )
+		assert( [ 1: "x", 2: "y" ].drop( 1 ).keys == [ 2 ] )
+	}
+
 	action equality_ignores_order() {
 		assert( ages == reversed )
 		assert( ages != ages.set( "bob", 31 ) )

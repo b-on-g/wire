@@ -184,6 +184,7 @@ wire_val wire_buf_done( wire_buf* buf );
 wire_val wire_dict_new( const wire_type* type, const wire_val* pairs, int64_t count );
 wire_val wire_dict_get( const wire_type* type, wire_val dict, wire_val key );
 wire_val wire_dict_set( const wire_type* type, wire_val dict, wire_val key, wire_val value );
+wire_val wire_dict_drop( const wire_type* type, wire_val dict, wire_val key );
 int64_t wire_dict_size( wire_val dict );
 wire_val wire_dict_keys( const wire_type* type, wire_val dict );
 

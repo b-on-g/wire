@@ -1088,6 +1088,30 @@ wire_val wire_dict_set( const wire_type* type, wire_val dict, wire_val key, wire
 	return out;
 }
 
+wire_val wire_dict_drop( const wire_type* type, wire_val dict, wire_val key ) {
+	wire_dict* own = ( wire_dict* ) dict.box;
+	int64_t found = own->len ? dict_find( type->field_types[ 0 ], own, key ) : -1;
+
+	if( found < 0 ) {
+		wire_retain( type, dict );
+		return wire_keep( type, dict );
+	}
+
+	wire_val* pairs = grow( NULL, sizeof( wire_val ) * 2 * own->len );
+	int64_t count = 0;
+
+	for( int64_t i = 0; i < own->len; ++i ) {
+		if( i == found ) continue;
+		pairs[ 2 * count ] = own->items[ 2 * i ];
+		pairs[ 2 * count + 1 ] = own->items[ 2 * i + 1 ];
+		++count;
+	}
+
+	wire_val out = wire_dict_new( type, pairs, count );
+	free( pairs );
+	return out;
+}
+
 int64_t wire_dict_size( wire_val dict ) {
 	return ( ( wire_dict* ) dict.box )->len;
 }

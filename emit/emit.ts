@@ -581,6 +581,10 @@ namespace $ {
 				}
 				const shape = type as Extract< Type, { kind: 'dict' } >
 				const key = this.coerce( ctx, this.expr( expr.args[0], ctx ), this.of( expr.args[0] ), shape.key )
+				if( ref.op === 'drop' ) {
+					push( `wire_val ${ out } = wire_dict_drop( ${ this.type( type ) }, ${ dict }, ${ key } );` )
+					return out
+				}
 				const value = this.coerce( ctx, this.expr( expr.args[1], ctx ), this.of( expr.args[1] ), shape.item )
 				push( `wire_val ${ out } = wire_dict_set( ${ this.type( type ) }, ${ dict }, ${ key }, ${ value } );` )
 				return out
