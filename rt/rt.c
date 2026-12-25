@@ -1,5 +1,6 @@
 #define _DEFAULT_SOURCE
 #include "rt.h"
+#include "hamt.h"
 
 #include <setjmp.h>
 
@@ -58,7 +59,6 @@ static void box_free( void* box ) {
 	free( box );
 }
 
-static void dict_free_items( wire_dict* dict );
 static bool dict_eq( const wire_type* type, wire_val left, wire_val right );
 
 static bool boxed( const wire_type* type ) {
@@ -107,7 +107,7 @@ void wire_release( const wire_type* type, wire_val value ) {
 		}
 
 		case WIRE_DICT:
-			dict_free_items( ( wire_dict* ) value.box );
+			wire_hamt_release( own, ( ( wire_dict* ) value.box )->root );
 			break;
 
 		default:
@@ -957,9 +957,7 @@ static uint64_t hash_of( const wire_type* type, wire_val value ) {
 
 		case WIRE_DICT: {
 			wire_dict* dict = ( wire_dict* ) value.box;
-			uint64_t sum = 0;
-			for( int64_t i = 0; i < dict->len; ++i ) sum += mix( hash_of( type->field_types[ 0 ], dict->items[ 2 * i ] ), hash_of( type->item, dict->items[ 2 * i + 1 ] ) );
-			return mix( ( uint64_t ) dict->len + 0xd1c7ull, sum );
+			return mix( ( uint64_t ) dict->len + 0xd1c7ull, dict->sum );
 		}
 
 		case WIRE_RECORD: {
@@ -974,138 +972,82 @@ static uint64_t hash_of( const wire_type* type, wire_val value ) {
 	return 0;
 }
 
-static int64_t dict_index_cap( int64_t cap ) {
-	int64_t size = 4;
-	while( size < cap * 2 ) size *= 2;
-	return size;
+static uint64_t dict_pair_hash( const wire_type* type, uint64_t key_hash, wire_val value ) {
+	return mix( key_hash, hash_of( type->item, value ) );
 }
 
-static int32_t* dict_index( wire_dict* dict ) {
-	return ( int32_t* ) ( dict->items + 2 * dict->cap );
+static wire_val dict_box( const wire_type* type, wire_hamt* root, int64_t len, uint64_t sum ) {
+	wire_dict* dict = box_alloc( sizeof( wire_dict ) );
+	dict->head.rc = 1;
+	dict->head.type = type;
+	dict->len = len;
+	dict->sum = sum;
+	dict->root = root;
+	return wire_keep( type, ( wire_val ){ .box = &dict->head } );
 }
 
-static int64_t dict_find( const wire_type* key_type, wire_dict* dict, wire_val key ) {
-	int32_t* index = dict_index( dict );
-	uint64_t mask = ( uint64_t ) dict_index_cap( dict->cap ) - 1;
-	uint64_t slot = hash_of( key_type, key ) & mask;
-
-	while( index[ slot ] >= 0 ) {
-		int64_t found = index[ slot ];
-		if( wire_eq( key_type, dict->items[ 2 * found ], key ) ) return found;
-		slot = ( slot + 1 ) & mask;
-	}
-
-	return -1;
-}
-
-static void dict_free_items( wire_dict* dict ) {
-	const wire_type* own = dict->head.type;
-	for( int64_t i = 0; i < dict->len; ++i ) {
-		wire_release( own->field_types[ 0 ], dict->items[ 2 * i ] );
-		wire_release( own->item, dict->items[ 2 * i + 1 ] );
-	}
+static wire_val dict_same( const wire_type* type, wire_val dict, wire_hamt* root ) {
+	wire_hamt_release( type, root );
+	wire_retain( type, dict );
+	return wire_keep( type, dict );
 }
 
 static bool dict_eq( const wire_type* type, wire_val left, wire_val right ) {
 	if( left.box == right.box ) return true;
 	wire_dict* a = ( wire_dict* ) left.box;
 	wire_dict* b = ( wire_dict* ) right.box;
-	if( a->len != b->len ) return false;
+	if( a->len != b->len || a->sum != b->sum ) return false;
+	return wire_hamt_eq( type, a->root, b->root );
+}
 
-	for( int64_t i = 0; i < a->len; ++i ) {
-		int64_t found = dict_find( type->field_types[ 0 ], b, a->items[ 2 * i ] );
-		if( found < 0 || !wire_eq( type->item, a->items[ 2 * i + 1 ], b->items[ 2 * found + 1 ] ) ) return false;
-	}
-
-	return true;
+static void dict_put( const wire_type* type, wire_hamt** root, int64_t* len, uint64_t* sum, wire_val key, wire_val value ) {
+	uint64_t hash = hash_of( type->field_types[ 0 ], key );
+	wire_hamt_change change;
+	wire_val old;
+	wire_hamt* next = wire_hamt_set( type, *root, hash, key, value, &change, &old );
+	if( change == WIRE_HAMT_REPLACED ) *sum -= dict_pair_hash( type, hash, old );
+	if( change != WIRE_HAMT_SAME ) *sum += dict_pair_hash( type, hash, value );
+	if( change == WIRE_HAMT_ADDED ) *len += 1;
+	wire_hamt_release( type, *root );
+	*root = next;
 }
 
 wire_val wire_dict_new( const wire_type* type, const wire_val* pairs, int64_t count ) {
-	int64_t size = dict_index_cap( count );
-	wire_dict* dict = box_alloc( sizeof( wire_dict ) + sizeof( wire_val ) * 2 * count + sizeof( int32_t ) * size );
-	dict->head.rc = 1;
-	dict->head.type = type;
-	dict->cap = count;
-	memset( dict_index( dict ), 0xff, sizeof( int32_t ) * size );
-
-	const wire_type* key_type = type->field_types[ 0 ];
-	uint64_t mask = ( uint64_t ) size - 1;
-	int32_t* index = dict_index( dict );
-
-	for( int64_t i = 0; i < count; ++i ) {
-		wire_val key = pairs[ 2 * i ];
-		wire_val value = pairs[ 2 * i + 1 ];
-		int64_t found = dict_find( key_type, dict, key );
-
-		if( found >= 0 ) {
-			wire_retain( type->item, value );
-			wire_release( type->item, dict->items[ 2 * found + 1 ] );
-			dict->items[ 2 * found + 1 ] = value;
-			continue;
-		}
-
-		wire_retain( key_type, key );
-		wire_retain( type->item, value );
-		dict->items[ 2 * dict->len ] = key;
-		dict->items[ 2 * dict->len + 1 ] = value;
-
-		uint64_t slot = hash_of( key_type, key ) & mask;
-		while( index[ slot ] >= 0 ) slot = ( slot + 1 ) & mask;
-		index[ slot ] = ( int32_t ) dict->len++;
-	}
-
-	return wire_keep( type, ( wire_val ){ .box = &dict->head } );
+	wire_hamt* root = NULL;
+	int64_t len = 0;
+	uint64_t sum = 0;
+	for( int64_t i = 0; i < count; ++i ) dict_put( type, &root, &len, &sum, pairs[ 2 * i ], pairs[ 2 * i + 1 ] );
+	return dict_box( type, root, len, sum );
 }
 
 wire_val wire_dict_get( const wire_type* type, wire_val dict, wire_val key ) {
 	wire_dict* own = ( wire_dict* ) dict.box;
-	int64_t found = dict_find( own->head.type->field_types[ 0 ], own, key );
-	if( found < 0 ) return ( wire_val ){ .box = NULL };
-	wire_val value = own->items[ 2 * found + 1 ];
-	if( own->head.type->item->kind == WIRE_MAYBE ) return value;
-	return wire_some_new( type, value );
+	const wire_type* dict_type = own->head.type;
+	const wire_val* found = wire_hamt_get( dict_type, own->root, hash_of( dict_type->field_types[ 0 ], key ), key );
+	if( !found ) return ( wire_val ){ .box = NULL };
+	if( dict_type->item->kind == WIRE_MAYBE ) return *found;
+	return wire_some_new( type, *found );
 }
 
 wire_val wire_dict_set( const wire_type* type, wire_val dict, wire_val key, wire_val value ) {
 	wire_dict* own = ( wire_dict* ) dict.box;
-	int64_t found = dict_find( type->field_types[ 0 ], own, key );
-
-	if( found >= 0 && wire_eq( type->item, own->items[ 2 * found + 1 ], value ) ) {
-		wire_retain( type, dict );
-		return wire_keep( type, dict );
-	}
-
-	wire_val* pairs = grow( NULL, sizeof( wire_val ) * 2 * ( own->len + 1 ) );
-	memcpy( pairs, own->items, sizeof( wire_val ) * 2 * own->len );
-	pairs[ 2 * own->len ] = key;
-	pairs[ 2 * own->len + 1 ] = value;
-	wire_val out = wire_dict_new( type, pairs, own->len + 1 );
-	free( pairs );
-	return out;
+	wire_hamt* root = own->root;
+	int64_t len = own->len;
+	uint64_t sum = own->sum;
+	wire_hamt_retain( root );
+	dict_put( type, &root, &len, &sum, key, value );
+	if( root == own->root ) return dict_same( type, dict, root );
+	return dict_box( type, root, len, sum );
 }
 
 wire_val wire_dict_drop( const wire_type* type, wire_val dict, wire_val key ) {
 	wire_dict* own = ( wire_dict* ) dict.box;
-	int64_t found = own->len ? dict_find( type->field_types[ 0 ], own, key ) : -1;
-
-	if( found < 0 ) {
-		wire_retain( type, dict );
-		return wire_keep( type, dict );
-	}
-
-	wire_val* pairs = grow( NULL, sizeof( wire_val ) * 2 * own->len );
-	int64_t count = 0;
-
-	for( int64_t i = 0; i < own->len; ++i ) {
-		if( i == found ) continue;
-		pairs[ 2 * count ] = own->items[ 2 * i ];
-		pairs[ 2 * count + 1 ] = own->items[ 2 * i + 1 ];
-		++count;
-	}
-
-	wire_val out = wire_dict_new( type, pairs, count );
-	free( pairs );
-	return out;
+	uint64_t hash = hash_of( type->field_types[ 0 ], key );
+	wire_hamt_change change;
+	wire_val old;
+	wire_hamt* root = wire_hamt_drop( type, own->root, hash, key, &change, &old );
+	if( change == WIRE_HAMT_SAME ) return dict_same( type, dict, root );
+	return dict_box( type, root, own->len - 1, own->sum - dict_pair_hash( type, hash, old ) );
 }
 
 int64_t wire_dict_size( wire_val dict ) {
@@ -1117,9 +1059,10 @@ wire_val wire_dict_keys( const wire_type* type, wire_val dict ) {
 	const wire_type* key_type = type->item;
 	int64_t len = own->len;
 
-	wire_val* keys = grow( NULL, sizeof( wire_val ) * ( len + 1 ) );
-	wire_val* spare = grow( NULL, sizeof( wire_val ) * ( len + 1 ) );
-	for( int64_t i = 0; i < len; ++i ) keys[ i ] = own->items[ 2 * i ];
+	wire_val* keys = grow( NULL, sizeof( wire_val ) * 2 * ( len + 1 ) );
+	wire_val* spare = grow( NULL, sizeof( wire_val ) * 2 * ( len + 1 ) );
+	wire_hamt_pairs( own->root, spare );
+	for( int64_t i = 0; i < len; ++i ) keys[ i ] = spare[ 2 * i ];
 
 	for( int64_t width = 1; width < len; width *= 2 ) {
 		for( int64_t from = 0; from < len; from += 2 * width ) {

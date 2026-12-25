@@ -11,16 +11,12 @@ object $bog_wire_bench_line {
 
 object $bog_wire_bench_orders {
 
-	solid ids( next?: list int ) {
-		return next ?? []
+	solid ids( next?: dict int bool ) {
+		return next ?? [:]
 	}
 
 	solid order( id: int, next?: int ) {
 		return next ?? 0
-	}
-
-	same( id: int ): int {
-		return id
 	}
 
 	line( id: int ) {
@@ -34,7 +30,7 @@ object $bog_wire_bench_orders {
 	}
 
 	lines() {
-		return ids.map( line )
+		return ids.keys.map( line )
 	}
 
 	sum(): int {
@@ -42,7 +38,7 @@ object $bog_wire_bench_orders {
 	}
 
 	action add( id: int, qty: int ) {
-		ids( [ ...ids, id ] )
+		ids( ids.set( id, true ) )
 		order( id, qty )
 	}
 
@@ -51,7 +47,7 @@ object $bog_wire_bench_orders {
 	}
 
 	action cancel( id: int ) {
-		ids( ids.drop( same, id ) )
+		ids( ids.drop( id ) )
 		order( id, 0 )
 	}
 

@@ -7,9 +7,9 @@ namespace $ {
 
 		const dir = $node.fs.mkdtempSync( $node.path.join( $node.os.tmpdir(), 'bog_wire_' ) )
 		$node.fs.writeFileSync( $node.path.join( dir, 'test.c' ), new $bog_wire_emit( check ).program( mode ) )
-		for( const file of [ 'rt.c', 'rt.h' ] ) $node.fs.copyFileSync( `bog/wire/rt/${ file }`, $node.path.join( dir, file ) )
+		for( const file of [ 'rt.c', 'rt.h', 'hamt.c', 'hamt.h' ] ) $node.fs.copyFileSync( `bog/wire/rt/${ file }`, $node.path.join( dir, file ) )
 
-		const cc = $node.child_process.spawnSync( 'zig', [ 'cc', '-std=c11', '-O1', '-Werror', '-Wno-unused-variable', '-o', 'test', 'test.c', 'rt.c' ], { cwd: dir, encoding: 'utf8' } )
+		const cc = $node.child_process.spawnSync( 'zig', [ 'cc', '-std=c11', '-O1', '-Werror', '-Wno-unused-variable', '-o', 'test', 'test.c', 'rt.c', 'hamt.c' ], { cwd: dir, encoding: 'utf8' } )
 		if( cc.status ) $mol_fail( new Error( cc.stderr ) )
 
 		const run = $node.child_process.spawnSync( './test', [], { cwd: dir, encoding: 'utf8', input } )

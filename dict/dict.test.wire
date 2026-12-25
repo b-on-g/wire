@@ -81,6 +81,26 @@ object $bog_wire_dict_test {
 		assert( seen( ages.set( "bob", 31 ) ) == 0 )
 	}
 
+	action replaced_value_gives_same_dict_and_memo_key() {
+		assert( ages.set( "bob", 31 ).set( "bob", 30 ) == ages )
+		seen( ages, 5 )
+		assert( seen( ages.set( "bob", 31 ).set( "bob", 30 ) ) == 5 )
+		assert( seen( reversed.set( "bob", 1 ).set( "bob", 30 ) ) == 5 )
+	}
+
+	fill( dict: dict int int, n: int ): dict int int {
+		return n > 0 ? fill( dict.set( n, n * 2 ), n - 1 ) : dict
+	}
+
+	action many_keys_survive_set_and_drop() {
+		assert( fill( [:], 2000 ).size == 2000 )
+		assert( fill( [:], 2000 ).get( 1234 ) == 2468 )
+		assert( fill( [:], 2000 ).drop( 1234 ).get( 1234 ) == none )
+		assert( fill( [:], 2000 ).drop( 1234 ).size == 1999 )
+		assert( fill( [:], 2000 ).drop( 1234 ).set( 1234, 2468 ) == fill( [:], 2000 ) )
+		assert( fill( [:], 2000 ).keys.get( 1999 ) == 2000 )
+	}
+
 	action last_duplicate_wins() {
 		assert( [ "a": 1, "a": 2 ].get( "a" ) == 2 )
 		assert( [ "a": 1, "a": 2 ].size == 1 )

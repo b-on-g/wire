@@ -34,10 +34,9 @@ namespace $ {
 			const rt = this.root().dir().resolve( 'bog/wire/rt' )
 
 			out.resolve( 'main.c' ).text( code )
-			out.resolve( 'rt.c' ).text( rt.resolve( 'rt.c' ).text() )
-			out.resolve( 'rt.h' ).text( rt.resolve( 'rt.h' ).text() )
+			for( const name of [ 'rt.c', 'rt.h', 'hamt.c', 'hamt.h' ] ) out.resolve( name ).text( rt.resolve( name ).text() )
 
-			this.run( out, [ 'zig', 'cc', '-std=c11', mode === 'test' ? '-O1' : '-O2', '-o', target.path(), 'main.c', 'rt.c' ] )
+			this.run( out, [ 'zig', 'cc', '-std=c11', mode === 'test' ? '-O1' : '-O2', '-o', target.path(), 'main.c', 'rt.c', 'hamt.c' ] )
 			return out.resolve( 'main.c' )
 		}
 

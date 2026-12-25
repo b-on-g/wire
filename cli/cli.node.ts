@@ -77,10 +77,10 @@ namespace $ {
 		const out = $node.path.join( root, pack, '-', 'wire', mode )
 		$node.fs.mkdirSync( out, { recursive: true } )
 		$node.fs.writeFileSync( $node.path.join( out, 'main.c' ), code )
-		for( const file of [ 'rt.c', 'rt.h' ] ) $node.fs.copyFileSync( $node.path.join( root, 'bog/wire/rt', file ), $node.path.join( out, file ) )
+		for( const file of [ 'rt.c', 'rt.h', 'hamt.c', 'hamt.h' ] ) $node.fs.copyFileSync( $node.path.join( root, 'bog/wire/rt', file ), $node.path.join( out, file ) )
 
 		const binary = mode === 'test' ? $node.path.join( out, 'test' ) : $node.path.join( root, pack, '-', 'native' )
-		const cc = $node.child_process.spawnSync( 'zig', [ 'cc', ...( triple ? [ '-target', triple ] : [] ), '-std=c11', '-O2', '-o', binary, 'main.c', 'rt.c' ], { cwd: out, stdio: 'inherit' } )
+		const cc = $node.child_process.spawnSync( 'zig', [ 'cc', ...( triple ? [ '-target', triple ] : [] ), '-std=c11', '-O2', '-o', binary, 'main.c', 'rt.c', 'hamt.c' ], { cwd: out, stdio: 'inherit' } )
 		if( cc.status !== 0 ) return cc.status ?? 1
 
 		if( mode === 'test' && !triple ) return $node.child_process.spawnSync( binary, [], { stdio: [ 'ignore', 'inherit', 'inherit' ] } ).status ?? 1

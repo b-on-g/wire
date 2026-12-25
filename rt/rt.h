@@ -60,11 +60,13 @@ typedef struct {
 	wire_val fields[];
 } wire_record;
 
+typedef struct wire_hamt wire_hamt;
+
 typedef struct {
 	wire_box head;
 	int64_t len;
-	int64_t cap;
-	wire_val items[];
+	uint64_t sum;
+	wire_hamt* root;
 } wire_dict;
 
 typedef struct {
