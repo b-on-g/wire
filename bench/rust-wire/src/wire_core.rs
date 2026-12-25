@@ -43,6 +43,7 @@ struct Node {
 	recalc: Option<Recalc>,
 	detach: Option<Detach>,
 	owner: Option<Id>,
+	slot: usize,
 	kids: Vec<Id>,
 	pubs: Vec<Id>,
 	subs: Vec<Id>,
@@ -63,6 +64,7 @@ impl Node {
 			recalc: None,
 			detach: None,
 			owner,
+			slot: 0,
 			kids: Vec::new(),
 			pubs: Vec::new(),
 			subs: Vec::new(),
@@ -112,7 +114,7 @@ impl Runtime {
 			}
 		};
 		match owner {
-			Some(o) => self.node(o).kids.push(id),
+			Some(o) => self.enlist(o, id),
 			None if !root => self.orphan(id),
 			None => {}
 		}
@@ -128,13 +130,33 @@ impl Runtime {
 		if sub == dep {
 			return;
 		}
-		let node = self.node(sub);
-		if !node.pubs.contains(&dep) {
-			node.pubs.push(dep);
+		let pubs = &self.node(sub).pubs;
+		let linked = if pubs.len() <= self.node(dep).subs.len() {
+			self.node(sub).pubs.contains(&dep)
+		} else {
+			self.node(dep).subs.contains(&sub)
+		};
+		if !linked {
+			self.node(sub).pubs.push(dep);
+			self.node(dep).subs.push(sub);
 		}
-		let node = self.node(dep);
-		if !node.subs.contains(&sub) {
-			node.subs.push(sub);
+	}
+
+	fn enlist(&mut self, owner: Id, kid: Id) {
+		let kids = &mut self.node(owner).kids;
+		let slot = kids.len();
+		kids.push(kid);
+		self.node(kid).slot = slot;
+	}
+
+	fn delist(&mut self, owner: Id, kid: Id, slot: usize) {
+		let Some(node) = self.get_mut(owner) else { return };
+		if node.kids.get(slot) != Some(&kid) {
+			return;
+		}
+		node.kids.swap_remove(slot);
+		if let Some(&moved) = node.kids.get(slot) {
+			self.node(moved).slot = slot;
 		}
 	}
 
@@ -194,12 +216,15 @@ impl Runtime {
 			return;
 		}
 		self.node(kid).owner = Some(owner);
-		self.node(owner).kids.push(kid);
+		self.enlist(owner, kid);
 	}
 
 	fn release(&mut self, id: Id, keep: &[Id], garbage: &mut Garbage) {
 		let kids = std::mem::take(&mut self.node(id).kids);
 		let (kept, dropped): (Vec<Id>, Vec<Id>) = kids.into_iter().partition(|k| keep.contains(k));
+		for (slot, kid) in kept.iter().enumerate() {
+			self.node(*kid).slot = slot;
+		}
 		self.node(id).kids = kept;
 		for kid in dropped {
 			self.destroy(kid, garbage);
@@ -229,6 +254,7 @@ impl Runtime {
 		node.alive = false;
 		node.gen = node.gen.wrapping_add(1);
 		let owner = node.owner;
+		let slot = node.slot;
 		let kids = std::mem::take(&mut node.kids);
 		let pubs = std::mem::take(&mut node.pubs);
 		let subs = std::mem::take(&mut node.subs);
@@ -239,8 +265,8 @@ impl Runtime {
 		}
 		self.free.push(id.idx);
 
-		if let Some(owner) = owner.and_then(|o| self.get_mut(o)) {
-			owner.kids.retain(|k| *k != id);
+		if let Some(owner) = owner {
+			self.delist(owner, id, slot);
 		}
 		for dep in pubs {
 			if let Some(node) = self.get_mut(dep) {

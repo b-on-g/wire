@@ -4,8 +4,11 @@ mod wire {
 	include!( "wire_node.rs" );
 }
 
+use imbl::HashSet;
 use std::io::Read;
-use wire::{ alive, solid, sync, Mem, MemKey, Obj, Root };
+use wire::{ alive, solid, sync, Mem, MemKey, Obj, Root, Value };
+
+impl Value for HashSet<u64> {}
 
 #[derive( Clone, Copy )]
 struct Line {
@@ -23,7 +26,7 @@ impl Line {
 
 #[derive( Clone, Copy, Default )]
 struct Orders {
-	ids: Mem<Vec<u64>>,
+	ids: Mem<HashSet<u64>>,
 	order: MemKey<u64, i64>,
 	line: MemKey<u64, Obj<Line>>,
 	lines: Mem<Vec<Obj<Line>>>,
@@ -31,7 +34,7 @@ struct Orders {
 }
 
 impl Orders {
-	fn ids( self, next: Option<Vec<u64>> ) -> Vec<u64> {
+	fn ids( self, next: Option<HashSet<u64>> ) -> HashSet<u64> {
 		self.ids.call( next, |next| {
 			solid();
 			next.unwrap_or_default()
@@ -58,9 +61,7 @@ impl Orders {
 	}
 
 	fn add( self, id: u64, qty: i64 ) {
-		let mut ids = self.ids( None );
-		ids.push( id );
-		self.ids( Some( ids ) );
+		self.ids( Some( self.ids( None ).update( id ) ) );
 		self.order( id, Some( qty ) );
 	}
 
@@ -69,8 +70,7 @@ impl Orders {
 	}
 
 	fn cancel( self, id: u64 ) {
-		let ids = self.ids( None ).into_iter().filter( |one| *one != id ).collect();
-		self.ids( Some( ids ) );
+		self.ids( Some( self.ids( None ).without( &id ) ) );
 		self.order( id, Some( 0 ) );
 	}
 }

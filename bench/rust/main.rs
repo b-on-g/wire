@@ -8,7 +8,7 @@ fn main() {
 	let mut input = String::new();
 	std::io::stdin().read_to_string( &mut input ).unwrap();
 
-	let mut ids: Vec<u64> = Vec::new();
+	let mut ids: std::collections::HashSet<u64> = std::collections::HashSet::new();
 	let mut order: std::collections::HashMap<u64, i64> = std::collections::HashMap::new();
 
 	for said in input.lines() {
@@ -16,13 +16,13 @@ fn main() {
 		match parts[ 0 ] {
 			"add" => {
 				let id = parts[ 1 ].parse().unwrap();
-				ids.push( id );
+				ids.insert( id );
 				order.insert( id, parts[ 2 ].parse().unwrap() );
 			}
 			"set" => { order.insert( parts[ 1 ].parse().unwrap(), parts[ 2 ].parse().unwrap() ); }
 			"cancel" => {
 				let id: u64 = parts[ 1 ].parse().unwrap();
-				ids.retain( |one| *one != id );
+				ids.remove( &id );
 				order.insert( id, 0 );
 			}
 			"print" => {
