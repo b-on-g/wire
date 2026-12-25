@@ -1,0 +1,12 @@
+id = "wire"
+name = "Wire"
+version = "0.1.0"
+schema_version = 1
+authors = ["novgorodcev.k"]
+description = "Подсветка языка wire ($bog_wire)"
+repository = "https://github.com/b-on-g/wire"
+
+[grammars.wire]
+repository = "file:///Users/cmyser/code/mam/bog/wire"
+rev = "a2df38dcdc0745543475b933fabee937ff55f373"
+path = "zed/grammar"
