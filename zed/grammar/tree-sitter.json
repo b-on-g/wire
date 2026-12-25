@@ -1,0 +1,17 @@
+{
+	"grammars": [
+		{
+			"name": "wire",
+			"camelcase": "Wire",
+			"scope": "source.wire",
+			"path": ".",
+			"file-types": [ "wire" ],
+			"highlights": "../languages/wire/highlights.scm"
+		}
+	],
+	"metadata": {
+		"version": "0.1.0",
+		"license": "MIT",
+		"description": "wire grammar for tree-sitter"
+	}
+}

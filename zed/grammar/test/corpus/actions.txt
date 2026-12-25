@@ -1,0 +1,117 @@
+================================================================================
+If else chain
+================================================================================
+
+object $bog_wire_demo {
+	action step( n: int ) {
+		if n > 0 {
+			print( "plus" )
+		} else if n == 0 {
+			print( "zero" )
+		} else {
+			assert( n < 0 )
+		}
+		after( step )
+	}
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (object_declaration
+    (fqn)
+    (action_definition
+      (identifier)
+      (parameters
+        (parameter
+          (identifier)
+          (primitive_type)))
+      (block
+        (if_statement
+          (binary_expression
+            (identifier)
+            (number))
+          (block
+            (call_expression
+              (identifier)
+              (arguments
+                (string
+                  (string_content)))))
+          (if_statement
+            (binary_expression
+              (identifier)
+              (number))
+            (block
+              (call_expression
+                (identifier)
+                (arguments
+                  (string
+                    (string_content)))))
+            (block
+              (call_expression
+                (identifier)
+                (arguments
+                  (binary_expression
+                    (identifier)
+                    (number)))))))
+        (call_expression
+          (identifier)
+          (arguments
+            (identifier)))))))
+
+================================================================================
+If without else
+================================================================================
+
+object $bog_wire_demo {
+	action check() {
+		if ready && !done { done( true ) }
+	}
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (object_declaration
+    (fqn)
+    (action_definition
+      (identifier)
+      (parameters)
+      (block
+        (if_statement
+          (binary_expression
+            (identifier)
+            (unary_expression
+              (identifier)))
+          (block
+            (call_expression
+              (identifier)
+              (arguments
+                (true)))))))))
+
+================================================================================
+Ternary instruction
+================================================================================
+
+object $bog_wire_demo {
+	action place() {
+		known ? order( id ) : none
+	}
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (object_declaration
+    (fqn)
+    (action_definition
+      (identifier)
+      (parameters)
+      (block
+        (ternary_expression
+          (identifier)
+          (call_expression
+            (identifier)
+            (arguments
+              (identifier)))
+          (none))))))

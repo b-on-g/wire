@@ -1,0 +1,102 @@
+================================================================================
+Record type
+================================================================================
+
+type $bog_wire_demo_point {
+	x: int
+	y: float,
+	tags: list text?
+	index: dict text $bog_wire_demo_point
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (type_declaration
+    (fqn)
+    (field_declaration
+      (identifier)
+      (primitive_type))
+    (field_declaration
+      (identifier)
+      (primitive_type))
+    (field_declaration
+      (identifier)
+      (list_type
+        (maybe_type
+          (primitive_type))))
+    (field_declaration
+      (identifier)
+      (dict_type
+        (primitive_type)
+        (type_reference)))))
+
+================================================================================
+Object members
+================================================================================
+
+object $bog_wire_demo {
+
+	name: text
+
+	solid store() {
+		return $bog_wire_demo_store()
+	}
+
+	count( key: text, next?: int ): int {
+		return next ?? 0
+	}
+
+	action bump( key: text ) {
+		count( key, count( key ) + 1 )
+	}
+
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (object_declaration
+    (fqn)
+    (property_declaration
+      (identifier)
+      (primitive_type))
+    (method_definition
+      (solid)
+      (identifier)
+      (parameters)
+      (return_statement
+        (make_expression
+          (fqn))))
+    (method_definition
+      (identifier)
+      (parameters
+        (parameter
+          (identifier)
+          (primitive_type))
+        (parameter
+          (identifier)
+          (next_marker)
+          (primitive_type)))
+      (primitive_type)
+      (return_statement
+        (binary_expression
+          (identifier)
+          (number))))
+    (action_definition
+      (identifier)
+      (parameters
+        (parameter
+          (identifier)
+          (primitive_type)))
+      (block
+        (call_expression
+          (identifier)
+          (arguments
+            (identifier)
+            (binary_expression
+              (call_expression
+                (identifier)
+                (arguments
+                  (identifier)))
+              (number))))))))

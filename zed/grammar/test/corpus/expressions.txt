@@ -1,0 +1,167 @@
+================================================================================
+Operators and members
+================================================================================
+
+object $bog_wire_demo {
+	value() {
+		return -a + b * c >= d && x?.y.z( 1, 2.5 ) != none || self.ok
+	}
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (object_declaration
+    (fqn)
+    (method_definition
+      (identifier)
+      (parameters)
+      (return_statement
+        (binary_expression
+          (binary_expression
+            (binary_expression
+              (binary_expression
+                (unary_expression
+                  (identifier))
+                (binary_expression
+                  (identifier)
+                  (identifier)))
+              (identifier))
+            (binary_expression
+              (call_expression
+                (member_expression
+                  (member_expression
+                    (identifier)
+                    (identifier))
+                  (identifier))
+                (arguments
+                  (number)
+                  (number)))
+              (none)))
+          (member_expression
+            (self)
+            (identifier)))))))
+
+================================================================================
+Text with interpolation and escapes
+================================================================================
+
+object $bog_wire_demo {
+	label() {
+		return "total {sum ?? "?"} \{ \} \" \\ \n\r\t"
+	}
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (object_declaration
+    (fqn)
+    (method_definition
+      (identifier)
+      (parameters)
+      (return_statement
+        (string
+          (string_content)
+          (interpolation
+            (binary_expression
+              (identifier)
+              (string
+                (string_content))))
+          (string_content)
+          (escape_sequence)
+          (string_content)
+          (escape_sequence)
+          (string_content)
+          (escape_sequence)
+          (string_content)
+          (escape_sequence)
+          (string_content)
+          (escape_sequence)
+          (escape_sequence)
+          (escape_sequence))))))
+
+================================================================================
+Lists and dicts
+================================================================================
+
+object $bog_wire_demo {
+	all() {
+		return [ [ ... items, 1, ], [:], [ "a": 1, "b": 2 ] ]
+	}
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (object_declaration
+    (fqn)
+    (method_definition
+      (identifier)
+      (parameters)
+      (return_statement
+        (list
+          (list
+            (spread
+              (identifier))
+            (number))
+          (dict)
+          (dict
+            (dict_entry
+              (string
+                (string_content))
+              (number))
+            (dict_entry
+              (string
+                (string_content))
+              (number))))))))
+
+================================================================================
+Records and bindings
+================================================================================
+
+object $bog_wire_demo {
+	point() {
+		return $bog_wire_demo_point{ x, y: 2 }
+	}
+	line( sku: text ) {
+		return $bog_wire_demo_line {
+			sku <= sku
+			owner <= self
+		}
+	}
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (object_declaration
+    (fqn)
+    (method_definition
+      (identifier)
+      (parameters)
+      (return_statement
+        (make_expression
+          (fqn)
+          (entries
+            (shorthand_entry
+              (identifier))
+            (field_entry
+              (identifier)
+              (number))))))
+    (method_definition
+      (identifier)
+      (parameters
+        (parameter
+          (identifier)
+          (primitive_type)))
+      (return_statement
+        (make_expression
+          (fqn)
+          (entries
+            (binding
+              (identifier)
+              (identifier))
+            (binding
+              (identifier)
+              (self))))))))
