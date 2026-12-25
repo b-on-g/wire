@@ -11,9 +11,13 @@ object $bog_wire_demonative {
 	}
 
 	action exec( line: text ) {
-		command( line ).skipped ? none
-			: command( line ).error != "" ? print( "! {command( line ).error}" )
-			: sheet.set( command( line ).name, command( line ).formula )
+		if !command( line ).skipped {
+			if command( line ).error != "" {
+				print( "! {command( line ).error}" )
+			} else {
+				sheet.set( command( line ).name, command( line ).formula )
+			}
+		}
 	}
 
 }

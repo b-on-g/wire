@@ -53,12 +53,17 @@ object $bog_wire_serve {
 	}
 
 	action place() {
-		known ? salt.orders.order( id, count ?? 0 ) : none
-		known ? none : salt.orders.add( id, count ?? 0 )
+		if known {
+			salt.orders.order( id, count ?? 0 )
+		} else {
+			salt.orders.add( id, count ?? 0 )
+		}
 	}
 
 	action step() {
-		is_order ? place() : none
+		if is_order {
+			place()
+		}
 		respond( seen, status, answer )
 		seen( seen + 1 )
 		after( step )

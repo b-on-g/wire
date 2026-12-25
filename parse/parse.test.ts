@@ -91,6 +91,30 @@ namespace $ {
 			].join( '\n' ) )
 		},
 
+		'if in action'() {
+			const source = [
+				'object $bog_wire_parse_x {',
+				'	action pick( n: int ) {',
+				'		if n > 1 {',
+				'			print( "many" )',
+				'			done()',
+				'		} else if n == 1 {',
+				'			print( "one" )',
+				'		} else {',
+				'			print( "none" )',
+				'		}',
+				'		if ok {',
+				'		}',
+				'		if ( a ) { b() }',
+				'	}',
+				'}',
+			].join( '\n' )
+			$mol_assert_equal( $bog_wire_ast_dump( $bog_wire_parse( source ) ), [
+				'(object $bog_wire_parse_x',
+				'	(action pick (n: int) (if (> n 1) ((call print "many") (call done)) ((if (== n 1) ((call print "one")) ((call print "none"))))) (if ok ()) (if a ((call b)))))',
+			].join( '\n' ) )
+		},
+
 		'record type'() {
 			$mol_assert_equal( $bog_wire_ast_dump( $bog_wire_parse( 'type $bog_wire_parse_item {\n\tsku: text\n\tqty: int?\n}' ) ), '(type $bog_wire_parse_item (sku text) (qty int?))' )
 		},
@@ -104,6 +128,9 @@ namespace $ {
 			$mol_assert_equal( failure( 'object $bog_wire_parse_x {\n\te() { return "a{b c}" }\n}' ), 'Expected } 2:20' )
 			$mol_assert_equal( failure( 'object $bog_wire_parse_x {\n\te() { return "a\\q" }\n}' ), 'Unknown escape 2:17' )
 			$mol_assert_equal( failure( 'thing $bog_wire_parse_x {}' ), 'Expected type or object 1:1' )
+			$mol_assert_equal( failure( 'object $bog_wire_parse_x {\n\taction a() {\n\t\tok ? b() : none\n\t}\n}' ), 'Use if … { … } else { … } for branches in action 3:6' )
+			$mol_assert_equal( failure( 'object $bog_wire_parse_x {\n\taction a() {\n\t\telse { b() }\n\t}\n}' ), 'else without if 3:3' )
+			$mol_assert_equal( failure( 'object $bog_wire_parse_x {\n\taction a() {\n\t\tif ok b()\n\t}\n}' ), 'Expected { 3:9' )
 		},
 
 	})

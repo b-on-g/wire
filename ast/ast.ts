@@ -30,6 +30,10 @@ namespace $ {
 		| { kind: 'binary', op: string, left: $bog_wire_ast_expr, right: $bog_wire_ast_expr, span: $mol_span }
 		| { kind: 'cond', test: $bog_wire_ast_expr, then: $bog_wire_ast_expr, else: $bog_wire_ast_expr, span: $mol_span }
 
+	export type $bog_wire_ast_stmt =
+		| $bog_wire_ast_expr
+		| { kind: 'if', test: $bog_wire_ast_expr, then: $bog_wire_ast_stmt[], else: $bog_wire_ast_stmt[], span: $mol_span }
+
 	export type $bog_wire_ast_param = {
 		name: string
 		type: $bog_wire_ast_type
@@ -51,7 +55,7 @@ namespace $ {
 			kind: 'action'
 			name: string
 			params: $bog_wire_ast_param[]
-			body: $bog_wire_ast_expr[]
+			body: $bog_wire_ast_stmt[]
 			span: $mol_span
 		}
 		| {

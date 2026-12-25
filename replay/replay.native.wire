@@ -18,13 +18,17 @@ object $bog_wire_replay {
 
 	action lost() {
 		after( flip )
-		flag ? none : print( "before" )
+		if !flag {
+			print( "before" )
+		}
 		print( stdin( 1 ) ?? "eof" )
 	}
 
 	action found() {
 		after( flip )
-		flag ? print( "after" ) : none
+		if flag {
+			print( "after" )
+		}
 		print( "mid" )
 		print( stdin( 1 ) ?? "eof" )
 	}
@@ -36,9 +40,13 @@ object $bog_wire_replay {
 	}
 
 	action main() {
-		mode == "lost" ? after( lost ) : none
-		mode == "found" ? after( found ) : none
-		mode == "repeat" ? after( repeat ) : none
+		if mode == "lost" {
+			after( lost )
+		} else if mode == "found" {
+			after( found )
+		} else if mode == "repeat" {
+			after( repeat )
+		}
 	}
 
 }

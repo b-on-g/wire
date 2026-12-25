@@ -1,6 +1,6 @@
 namespace $ {
 
-	const keywords = new Set([ 'type', 'object', 'action', 'solid', 'return', 'true', 'false', 'none' ])
+	const keywords = new Set([ 'type', 'object', 'action', 'solid', 'return', 'true', 'false', 'none', 'if', 'else' ])
 
 	const prims = new Set([ 'int', 'float', 'bool', 'text' ])
 
@@ -134,10 +134,7 @@ namespace $ {
 				this.next()
 				const name = this.name()
 				const params = this.params()
-				const body = [] as $bog_wire_ast_expr[]
-				this.expect( '{' )
-				while( !this.is( '}' ) ) body.push( this.expr() )
-				this.expect( '}' )
+				const body = this.block()
 				return { kind: 'action', name: name.text, params, body, span: name.span }
 			}
 
@@ -162,6 +159,37 @@ namespace $ {
 			if( solid || braced || !type ) this.fail( this.peek(), 'Expected {' )
 
 			return { kind: 'abstract', name: name.text, type: type!, span: start.span }
+		}
+
+		block() {
+			const body = [] as $bog_wire_ast_stmt[]
+			this.expect( '{' )
+			while( !this.is( '}' ) ) body.push( this.statement() )
+			this.expect( '}' )
+			return body
+		}
+
+		statement(): $bog_wire_ast_stmt {
+			const start = this.peek()
+
+			if( this.is( 'if' ) ) {
+				this.next()
+				const test = this.expr()
+				const then = this.block()
+				if( !this.is( 'else' ) ) return { kind: 'if', test, then, else: [], span: start.span }
+				this.next()
+				const other = this.is( 'if' ) ? [ this.statement() ] : this.block()
+				return { kind: 'if', test, then, else: other, span: start.span }
+			}
+
+			if( this.is( 'else' ) ) this.fail( start, 'else without if' )
+
+			const statement = this.expr()
+			if( statement.kind === 'cond' ) {
+				this.fail( this.tokens.find( token => token.span === statement.span )!, 'Use if … { … } else { … } for branches in action' )
+			}
+
+			return statement
 		}
 
 		params() {

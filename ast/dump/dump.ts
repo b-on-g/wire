@@ -45,6 +45,13 @@ namespace $ {
 		return `(${ [ expr.type, ... entries ].join( ' ' ) })`
 	}
 
+	function stmt_dump( stmt: $bog_wire_ast_stmt ): string {
+		if( stmt.kind !== 'if' ) return expr_dump( stmt )
+		const then = stmt.then.map( stmt_dump ).join( ' ' )
+		if( !stmt.else.length ) return `(if ${ expr_dump( stmt.test ) } (${ then }))`
+		return `(if ${ expr_dump( stmt.test ) } (${ then }) (${ stmt.else.map( stmt_dump ).join( ' ' ) }))`
+	}
+
 	function params( list: $bog_wire_ast_param[] ) {
 		return `(${ list.map( param => `${ param.name }${ param.next ? '?' : '' }: ${ type_dump( param.type ) }` ).join( ', ' ) })`
 	}
@@ -56,7 +63,7 @@ namespace $ {
 
 			case 'abstract': return `(abstract ${ member.name } ${ type( member.type ) })`
 
-			case 'action': return `(action ${ member.name } ${ params( member.params ) } ${ member.body.map( expr_dump ).join( ' ' ) })`
+			case 'action': return `(action ${ member.name } ${ params( member.params ) } ${ member.body.map( stmt_dump ).join( ' ' ) })`
 
 			case 'memo': {
 				const head = [

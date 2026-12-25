@@ -262,20 +262,20 @@ namespace $ {
 			].join( '\n' ) )
 		}
 
-		statement( statement: Expr, ctx: Ctx ) {
-			if( statement.kind === 'none' ) return
-
-			if( statement.kind === 'cond' ) {
-				const test = this.expr( statement.test, ctx )
-				ctx.lines.push( `if( ${ test }.b ) {` )
-				ctx.lines.push( ... this.block( ctx, ()=> this.statement( statement.then, ctx ) ) )
-				ctx.lines.push( `} else {` )
-				ctx.lines.push( ... this.block( ctx, ()=> this.statement( statement.else, ctx ) ) )
-				ctx.lines.push( `}` )
+		statement( statement: $bog_wire_ast_stmt, ctx: Ctx ) {
+			if( statement.kind !== 'if' ) {
+				this.expr( statement, ctx )
 				return
 			}
 
-			this.expr( statement, ctx )
+			const test = this.expr( statement.test, ctx )
+			ctx.lines.push( `if( ${ test }.b ) {` )
+			ctx.lines.push( ... this.block( ctx, ()=> statement.then.forEach( item => this.statement( item, ctx ) ) ) )
+			if( statement.else.length ) {
+				ctx.lines.push( `} else {` )
+				ctx.lines.push( ... this.block( ctx, ()=> statement.else.forEach( item => this.statement( item, ctx ) ) ) )
+			}
+			ctx.lines.push( `}` )
 		}
 
 		args( ctx: Ctx, args: Expr[], types: Type[] ) {

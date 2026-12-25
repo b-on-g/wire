@@ -1,0 +1,55 @@
+object $bog_wire_if_test {
+
+	solid log( next?: list text ) {
+		return next ?? []
+	}
+
+	action note( line: text ) {
+		log( [ ... log, line ] )
+	}
+
+	action pick( n: int ) {
+		if n > 1 {
+			note( "many" )
+		} else if n == 1 {
+			note( "one" )
+		} else if n == 0 {
+			note( "zero" )
+		} else {
+			note( "less" )
+		}
+	}
+
+	action picks_branch_by_chain() {
+		pick( 5 )
+		pick( 1 )
+		pick( 0 )
+		pick( -3 )
+		assert( log.join( "," ) == "many,one,zero,less" )
+	}
+
+	action runs_then_without_else() {
+		if log.size == 0 {
+			note( "a" )
+			note( "b" )
+		}
+		if log.size == 0 {
+			note( "c" )
+		}
+		assert( log.join( "," ) == "a,b" )
+	}
+
+	action nests_ifs() {
+		if log.size == 0 {
+			if false {
+				note( "no" )
+			} else {
+				note( "inner" )
+			}
+		} else {
+			note( "outer" )
+		}
+		assert( log.join( "," ) == "inner" )
+	}
+
+}

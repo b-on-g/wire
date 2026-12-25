@@ -21,12 +21,16 @@ object $bog_wire_demonative_repl {
 	}
 
 	action step() {
-		line == none ? none : handle()
+		if line != none {
+			handle()
+		}
 	}
 
 	action handle() {
 		app.exec( said )
-		app.command( said ).skipped || app.command( said ).error != "" ? none : show()
+		if !app.command( said ).skipped && app.command( said ).error == "" {
+			show()
+		}
 		seen( seen + 1 )
 		after( step )
 	}

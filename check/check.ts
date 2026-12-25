@@ -183,10 +183,7 @@ namespace $ {
 				const scope = this.scope( decl, member )
 
 				if( member.kind === 'action' ) {
-					for( const statement of member.body ) {
-						this.expr( statement, scope )
-						if( !this.effectful( statement, false ) ) this.fail( statement.span, 'Statement must write state, call action or assert' )
-					}
+					this.statements( member.body, scope )
 					continue
 				}
 
@@ -196,11 +193,20 @@ namespace $ {
 			}
 		}
 
-		effectful( statement: Expr, branch: boolean ): boolean {
-			if( this.effects.has( statement ) ) return true
-			if( branch && statement.kind === 'none' ) return true
-			if( statement.kind !== 'cond' ) return false
-			return this.effectful( statement.then, true ) && this.effectful( statement.else, true )
+		statements( body: $bog_wire_ast_stmt[], scope: Scope ) {
+			for( const statement of body ) {
+
+				if( statement.kind === 'if' ) {
+					const test = this.expr( statement.test, scope )
+					if( !fits( test, bool ) ) this.fail( statement.test.span, `Expected bool, got ${ show( test ) }` )
+					this.statements( statement.then, scope )
+					this.statements( statement.else, scope )
+					continue
+				}
+
+				this.expr( statement, scope )
+				if( !this.effects.has( statement ) ) this.fail( statement.span, 'Statement must write state, call action or assert' )
+			}
 		}
 
 		scope( owner: Owner, member: Exclude< Member, { kind: 'abstract' } > ): Scope {

@@ -45,14 +45,21 @@ object $bog_wire_bench_app {
 	}
 
 	action step() {
-		line == none ? none : handle()
+		if line != none {
+			handle()
+		}
 	}
 
 	action handle() {
-		head == "add" ? shop.add( id, qty ) : none
-		head == "set" ? shop.set( id, qty ) : none
-		head == "cancel" ? shop.cancel( id ) : none
-		head == "print" ? print( "заказано {shop.sum} строк {shop.lines.size}" ) : none
+		if head == "add" {
+			shop.add( id, qty )
+		} else if head == "set" {
+			shop.set( id, qty )
+		} else if head == "cancel" {
+			shop.cancel( id )
+		} else if head == "print" {
+			print( "заказано {shop.sum} строк {shop.lines.size}" )
+		}
 		seen( seen + 1 )
 		after( step )
 	}
