@@ -1,0 +1,44 @@
+object $bog_wire_replay {
+
+	solid flag( next?: bool ) {
+		return next ?? false
+	}
+
+	mode() {
+		return stdin( 0 ) ?? "eof"
+	}
+
+	action flip() {
+		flag( true )
+	}
+
+	action say( line: text ) {
+		print( line )
+	}
+
+	action lost() {
+		after( flip )
+		flag ? none : print( "before" )
+		print( stdin( 1 ) ?? "eof" )
+	}
+
+	action found() {
+		after( flip )
+		flag ? print( "after" ) : none
+		print( "mid" )
+		print( stdin( 1 ) ?? "eof" )
+	}
+
+	action repeat() {
+		say( "one" )
+		say( "two" )
+		say( stdin( 1 ) ?? "eof" )
+	}
+
+	action main() {
+		mode == "lost" ? after( lost ) : none
+		mode == "found" ? after( found ) : none
+		mode == "repeat" ? after( repeat ) : none
+	}
+
+}

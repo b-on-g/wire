@@ -72,6 +72,8 @@ namespace $ {
 
 		sites = 0
 
+		places = 0
+
 		type_names = new Map< string, string >()
 
 		type_decls = [] as string[]
@@ -487,7 +489,7 @@ namespace $ {
 		}
 
 		effect( ctx: Ctx, task: ()=> void ) {
-			ctx.lines.push( `if( wire_effect() ) {` )
+			ctx.lines.push( `if( wire_effect( ${ ++this.places } ) ) {` )
 			ctx.lines.push( ... this.block( ctx, task ) )
 			ctx.lines.push( `}` )
 		}
@@ -551,7 +553,7 @@ namespace $ {
 				const args = expr.args.map( ( arg, index ) => this.expr( arg, ctx ) + ( ref.kind === 'serve' || ref.kind === 'respond' && index < 2 ? '.i' : '' ) )
 				const field = ref.kind === 'exec' ? 'i' : 'b'
 				push( `wire_val ${ out };` )
-				push( `if( wire_effect() ) {` )
+				push( `if( wire_effect( ${ ++this.places } ) ) {` )
 				push( `\t${ out }.${ field } = wire_${ ref.kind }( ${ args.join( ', ' ) } );` )
 				push( `\twire_result_set( ${ out }.${ field } );` )
 				push( `} else ${ out }.${ field } = wire_result_get();` )
@@ -624,7 +626,7 @@ namespace $ {
 
 			const next = this.coerce( ctx, this.expr( expr.args[ keys ], ctx ), this.of( expr.args[ keys ] ), params[ keys ] )
 			push( `wire_val ${ out };` )
-			push( `if( wire_effect() ) ${ out } = wire_read( ${ owner }, ${ descriptor }, ${ args }, &${ next } );` )
+			push( `if( wire_effect( ${ ++this.places } ) ) ${ out } = wire_read( ${ owner }, ${ descriptor }, ${ args }, &${ next } );` )
 			push( `else ${ out } = wire_read( ${ owner }, ${ descriptor }, ${ args }, NULL );` )
 			return out
 		}

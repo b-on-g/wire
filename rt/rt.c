@@ -752,10 +752,6 @@ static struct {
 	uint32_t free_cap;
 	wire_id current;
 	wire_frame* frame;
-	int effect_index;
-	int effect_done;
-	int64_t* results;
-	int results_cap;
 	wire_ids touched;
 	wire_ids orphans;
 	wire_obj** garbage;
@@ -1947,23 +1943,82 @@ int64_t wire_alive( void ) {
 	return count;
 }
 
-bool wire_effect( void ) {
-	rt.effect_index += 1;
-	if( rt.effect_index <= rt.effect_done ) return false;
-	rt.effect_done = rt.effect_index;
+typedef struct {
+	uint32_t place;
+	uint32_t rep;
+	int64_t result;
+} wire_done;
+
+static struct {
+	wire_done* done;
+	int len;
+	int cap;
+	int prior;
+	int* table;
+	int table_cap;
+	uint32_t mask;
+	uint32_t* reps;
+	uint32_t reps_cap;
+	int slot;
+} effects;
+
+static uint32_t effect_hash( uint32_t place, uint32_t rep ) {
+	return place * 2654435761u ^ rep * 40503u;
+}
+
+static void effects_begin( void ) {
+	if( effects.reps_cap ) memset( effects.reps, 0, sizeof( uint32_t ) * effects.reps_cap );
+	if( !effects.prior ) return;
+
+	int cap = 8;
+	while( cap < effects.prior * 2 ) cap *= 2;
+	if( cap > effects.table_cap ) {
+		effects.table = grow( effects.table, sizeof( int ) * cap );
+		effects.table_cap = cap;
+	}
+	effects.mask = cap - 1;
+	memset( effects.table, 0, sizeof( int ) * cap );
+
+	for( int i = 0; i < effects.prior; ++i ) {
+		uint32_t h = effect_hash( effects.done[ i ].place, effects.done[ i ].rep ) & effects.mask;
+		while( effects.table[ h ] ) h = ( h + 1 ) & effects.mask;
+		effects.table[ h ] = i + 1;
+	}
+}
+
+bool wire_effect( uint32_t place ) {
+	if( place >= effects.reps_cap ) {
+		uint32_t cap = place * 2 + 8;
+		effects.reps = grow( effects.reps, sizeof( uint32_t ) * cap );
+		memset( effects.reps + effects.reps_cap, 0, sizeof( uint32_t ) * ( cap - effects.reps_cap ) );
+		effects.reps_cap = cap;
+	}
+	uint32_t rep = effects.reps[ place ]++;
+
+	if( effects.prior ) {
+		for( uint32_t h = effect_hash( place, rep ) & effects.mask; effects.table[ h ]; h = ( h + 1 ) & effects.mask ) {
+			wire_done* item = &effects.done[ effects.table[ h ] - 1 ];
+			if( item->place != place || item->rep != rep ) continue;
+			effects.slot = effects.table[ h ] - 1;
+			return false;
+		}
+	}
+
+	if( effects.len == effects.cap ) {
+		effects.cap = effects.cap * 2 + 8;
+		effects.done = grow( effects.done, sizeof( wire_done ) * effects.cap );
+	}
+	effects.slot = effects.len;
+	effects.done[ effects.len++ ] = ( wire_done ){ place, rep, 0 };
 	return true;
 }
 
 void wire_result_set( int64_t value ) {
-	if( rt.effect_index >= rt.results_cap ) {
-		rt.results_cap = rt.effect_index * 2 + 8;
-		rt.results = grow( rt.results, sizeof( int64_t ) * rt.results_cap );
-	}
-	rt.results[ rt.effect_index ] = value;
+	effects.done[ effects.slot ].result = value;
 }
 
 int64_t wire_result_get( void ) {
-	return rt.results[ rt.effect_index ];
+	return effects.done[ effects.slot ].result;
 }
 
 wire_val wire_file( wire_val path ) {
@@ -2035,9 +2090,9 @@ typedef struct {
 	wire_obj* obj;
 	wire_id node;
 	wire_action action;
-	int done;
-	int64_t* results;
-	int results_cap;
+	wire_done* done;
+	int len;
+	int cap;
 } wire_task;
 
 typedef struct {
@@ -2071,16 +2126,17 @@ static wire_task tasks_pop( wire_tasks* queue ) {
 }
 
 void wire_after( wire_obj* obj, wire_action action ) {
-	tasks_push( &tasks, ( wire_task ){ obj, obj->node, action, 0, NULL, 0 } );
+	tasks_push( &tasks, ( wire_task ){ obj, obj->node, action, NULL, 0, 0 } );
 }
 
 static bool attempt( wire_task* task ) {
 	if( !get( task->node ) ) fail( "task on destroyed object" );
 
-	rt.effect_index = 0;
-	rt.effect_done = task->done;
-	rt.results = task->results;
-	rt.results_cap = task->results_cap;
+	effects.done = task->done;
+	effects.len = task->len;
+	effects.cap = task->cap;
+	effects.prior = task->len;
+	effects_begin();
 
 	int mark_scope = scope.len;
 	wire_id current = rt.current;
@@ -2094,17 +2150,19 @@ static bool attempt( wire_task* task ) {
 		rt.frame = frame.prev;
 		rt.current = current;
 		scope_end( mark_scope );
-		task->done = rt.effect_done;
-		task->results = rt.results;
-		task->results_cap = rt.results_cap;
+		task->done = effects.done;
+		task->len = effects.len;
+		task->cap = effects.cap;
 		return false;
 	}
 
 	task->action( task->obj, NULL );
 
-	free( rt.results );
-	rt.results = NULL;
-	rt.results_cap = 0;
+	free( effects.done );
+	effects.done = NULL;
+	effects.len = 0;
+	effects.cap = 0;
+	effects.prior = 0;
 
 	rt.frame = frame.prev;
 	rt.current = current;
@@ -2113,7 +2171,7 @@ static bool attempt( wire_task* task ) {
 }
 
 static void run( wire_obj* root, wire_action action ) {
-	tasks_push( &tasks, ( wire_task ){ root, root->node, action, 0, NULL, 0 } );
+	tasks_push( &tasks, ( wire_task ){ root, root->node, action, NULL, 0, 0 } );
 
 	while( true ) {
 
