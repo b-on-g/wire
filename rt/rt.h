@@ -249,6 +249,7 @@ wire_val wire_list_fold( const wire_type* type, wire_val list, wire_obj* owner, 
 int64_t wire_list_index( wire_val list, wire_obj* owner, const wire_member* member, wire_val key );
 wire_val wire_list_sort( const wire_type* type, wire_val list, wire_obj* owner, const wire_member* member );
 wire_val wire_list_get( const wire_type* type, wire_val list, int64_t index );
+wire_val wire_list_item( wire_val list, int64_t index, const char* where );
 wire_val wire_list_sum( wire_val list );
 int64_t wire_list_size( wire_val list );
 wire_val wire_list_join( wire_val list, wire_val separator );

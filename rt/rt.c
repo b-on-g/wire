@@ -872,6 +872,19 @@ wire_val wire_list_get( const wire_type* type, wire_val list, int64_t index ) {
 	return wire_some_new( type, own->items[ index ] );
 }
 
+wire_val wire_list_item( wire_val list, int64_t index, const char* where ) {
+	wire_list* own = ( wire_list* ) list.box;
+	int64_t at = index < 0 ? own->len + index : index;
+	if( at >= 0 && at < own->len ) return own->items[ at ];
+	wire_buf buf = { 0 };
+	wire_buf_lit( &buf, "Index ", 6 );
+	wire_buf_int( &buf, index );
+	wire_buf_lit( &buf, " out of ", 8 );
+	wire_buf_int( &buf, own->len );
+	wire_buf_lit( &buf, " items", 6 );
+	wire_fail( wire_buf_done( &buf ), where );
+}
+
 int64_t wire_list_size( wire_val list ) {
 	return ( ( wire_list* ) list.box )->len;
 }

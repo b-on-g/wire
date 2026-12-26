@@ -35,6 +35,19 @@ object $bog_wire_list_test {
 		assert( maybes.get( 5 ) == none )
 	}
 
+	action at_reads_item_or_fails() {
+		assert( names.at( 0 ) == "a" )
+		assert( names.at( 2 ) + "!" == "c!" )
+		assert( names.at( -1 ) == "c" )
+		assert( names.at( -3 ) == "a" )
+		assert( [ [ 1, 2 ], [ 3 ] ].at( 0 ).size == 2 )
+		assert( maybes.at( 1 ) == none )
+		assert( maybes.at( 2 ) == 3 )
+		assert( failed( names.at( 3 ) ) == "Index 3 out of 3 items" )
+		assert( failed( names.at( -4 ) ) == "Index -4 out of 3 items" )
+		assert( failed( empty.at( 0 ) ) == "Index 0 out of 0 items" )
+	}
+
 	action index_is_computed() {
 		assert( names.get( names.size - 1 ) == "c" )
 		assert( [ [ 1, 2 ], [ 3 ] ].get( 1 )?.size == 1 )

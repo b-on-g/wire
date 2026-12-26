@@ -603,7 +603,7 @@ object $bog_wire_self_parse {
 	quoted_end( at: int, parts: $bog_wire_self_parse_trees ) {
 		return got(
 			parts.nodes.size == 0 ? leaf( "(text )", at )
-				: parts.nodes.size == 1 && ( parts.nodes.get( 0 )?.kind ?? "" ) == "text" ? parts.nodes.get( 0 ) ?? leaf( "", at )
+				: parts.nodes.size == 1 && parts.nodes.at( 0 ).kind == "text" ? parts.nodes.at( 0 )
 				: form( "text", parts.nodes, at ),
 			at + 1,
 		)

@@ -669,8 +669,14 @@ namespace $ {
 				return out
 			}
 
+			if( op === 'at' ) {
+				const where = cstr( `${ callee.span.uri }:${ callee.span.row }:${ callee.span.col }` )
+				push( `wire_val ${ out } = wire_list_item( ${ list }, ${ this.expr( expr.args[0], ctx ) }.i, ${ where } );` )
+				return out
+			}
+
 			const fn = this.method( ctx, expr.args[0] )
-			const head = `${ this.type( type ) }, ${ list }, ${ fn.owner }, ${ fn.descriptor }`
+			const head =`${ this.type( type ) }, ${ list }, ${ fn.owner }, ${ fn.descriptor }`
 			const value_of = ( index: number, target: Type )=> this.coerce( ctx, this.expr( expr.args[ index ], ctx ), this.of( expr.args[ index ] ), target )
 
 			switch( op ) {

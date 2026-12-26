@@ -229,7 +229,7 @@ namespace $ {
 			] )
 		},
 
-		'list get takes index and gives maybe'() {
+		'list get gives maybe and at gives item'() {
 			$mol_assert_equal( errors(
 				'object $bog_wire_check_x {',
 				'	items: list int',
@@ -237,11 +237,14 @@ namespace $ {
 				'	bad_index() { return items.get( "a" ) }',
 				'	bad_arity() { return items.get() }',
 				'	bad_use() { return items.get( 0 ) + 1 }',
+				'	at(): int { return items.at( 0 ) + 1 }',
+				'	bad_at() { return items.at( "a" ) }',
 				'}',
 			), [
 				'Expected int, got text @4',
 				'get takes 1 args @5',
 				"Can't apply + to int? and int @6",
+				'Expected int, got text @8',
 			] )
 		},
 
