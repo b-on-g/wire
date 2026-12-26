@@ -1411,14 +1411,11 @@ static void destroy( wire_id id ) {
 	} else {
 		obj->dead = true;
 		for( int i = 0; i < obj->captured_len; ++i ) wire_release( obj->captured_types[ i ], obj->captured[ i ] );
-		free( obj->captured );
+		wire_pool_free( obj->captured, sizeof( wire_val ) * ( obj->captured_len + 1 ) );
 		for( int i = 0; i < obj->cls->maps; ++i ) {
 			free( obj->maps[ i ].items );
 			free( obj->maps[ i ].index );
 		}
-		free( obj->maps );
-		free( obj->atoms );
-		free( obj->binds );
 		if( rt.garbage_len == rt.garbage_cap ) {
 			rt.garbage_cap = rt.garbage_cap * 2 + 16;
 			rt.garbage = grow( rt.garbage, sizeof( wire_obj* ) * rt.garbage_cap );
@@ -1573,13 +1570,17 @@ static void refresh( wire_id id ) {
 	if( node->state == STALE ) calc( id, NULL );
 }
 
+static size_t obj_size( const wire_class* cls ) {
+	return sizeof( wire_obj ) + sizeof( wire_id ) * cls->atoms + sizeof( wire_map ) * cls->maps + sizeof( wire_bind ) * cls->binds;
+}
+
 wire_obj* wire_obj_new( const wire_class* cls, bool root ) {
-	wire_obj* obj = box_alloc( sizeof( wire_obj ) );
+	wire_obj* obj = box_alloc( obj_size( cls ) );
 	obj->cls = cls;
-	obj->atoms = grow( NULL, sizeof( wire_id ) * ( cls->atoms + 1 ) );
+	obj->atoms = ( wire_id* ) ( obj + 1 );
+	obj->maps = ( wire_map* ) ( obj->atoms + cls->atoms );
+	obj->binds = ( wire_bind* ) ( obj->maps + cls->maps );
 	for( int i = 0; i < cls->atoms; ++i ) obj->atoms[ i ] = none;
-	obj->maps = calloc( cls->maps + 1, sizeof( wire_map ) );
-	obj->binds = calloc( cls->binds + 1, sizeof( wire_bind ) );
 	obj->node = alloc( NODE_OBJ, NULL, root );
 	node_of( obj->node )->obj = obj;
 	return obj;
@@ -1589,7 +1590,7 @@ void wire_obj_capture( wire_obj* obj, wire_obj* owner, int len, const wire_type*
 	obj->bind_owner = owner;
 	obj->captured_len = len;
 	obj->captured_types = types;
-	obj->captured = grow( NULL, sizeof( wire_val ) * ( len + 1 ) );
+	obj->captured = wire_pool_alloc( sizeof( wire_val ) * ( len + 1 ) );
 	for( int i = 0; i < len; ++i ) {
 		obj->captured[ i ] = values[ i ];
 		wire_retain( types[ i ], values[ i ] );
@@ -2095,7 +2096,7 @@ bool wire_respond( int64_t index, int64_t status, wire_val body ) {
 
 void wire_sync( void ) {
 	reap();
-	for( int i = 0; i < rt.garbage_len; ++i ) box_free( rt.garbage[ i ], sizeof( wire_obj ) );
+	for( int i = 0; i < rt.garbage_len; ++i ) box_free( rt.garbage[ i ], obj_size( rt.garbage[ i ]->cls ) );
 	rt.garbage_len = 0;
 }
 
