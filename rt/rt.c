@@ -1887,10 +1887,18 @@ int64_t wire_alive( void ) {
 }
 
 typedef struct {
+	uint64_t path;
 	uint32_t place;
 	uint32_t rep;
 	int64_t result;
 } wire_done;
+
+typedef struct {
+	uint64_t path;
+	uint32_t place;
+	uint32_t count;
+	uint32_t gen;
+} wire_rep;
 
 static struct {
 	wire_done* done;
@@ -1900,17 +1908,64 @@ static struct {
 	int* table;
 	int table_cap;
 	uint32_t mask;
-	uint32_t* reps;
+	wire_rep* reps;
 	uint32_t reps_cap;
+	uint32_t reps_len;
+	uint32_t gen;
+	uint64_t path;
 	int slot;
-} effects;
+} effects = { .gen = 1 };
 
-static uint32_t effect_hash( uint32_t place, uint32_t rep ) {
-	return place * 2654435761u ^ rep * 40503u;
+static uint32_t effect_hash( uint64_t path, uint32_t place, uint32_t rep ) {
+	uint64_t h = ( path ^ ( ( uint64_t ) place << 32 | rep ) ) * 0x9E3779B97F4A7C15ull;
+	return ( uint32_t )( h >> 32 ) ^ ( uint32_t ) h;
+}
+
+static uint64_t effect_path( uint64_t path, uint32_t place, uint32_t rep ) {
+	uint64_t x = path * 0x9E3779B97F4A7C15ull ^ ( ( uint64_t ) place << 32 | rep );
+	x ^= x >> 31;
+	x *= 0xBF58476D1CE4E5B9ull;
+	x ^= x >> 29;
+	return x | 1;
+}
+
+static void reps_put( wire_rep* reps, uint32_t mask, wire_rep item ) {
+	uint32_t h = effect_hash( item.path, item.place, 0 ) & mask;
+	while( reps[ h ].gen == item.gen ) h = ( h + 1 ) & mask;
+	reps[ h ] = item;
+}
+
+static uint32_t effect_rep( uint32_t place ) {
+	if( ( effects.reps_len + 1 ) * 2 > effects.reps_cap ) {
+		uint32_t cap = effects.reps_cap ? effects.reps_cap * 2 : 16;
+		wire_rep* reps = grow( NULL, sizeof( wire_rep ) * cap );
+		memset( reps, 0, sizeof( wire_rep ) * cap );
+		for( uint32_t i = 0; i < effects.reps_cap; ++i ) {
+			if( effects.reps[ i ].gen == effects.gen ) reps_put( reps, cap - 1, effects.reps[ i ] );
+		}
+		free( effects.reps );
+		effects.reps = reps;
+		effects.reps_cap = cap;
+	}
+
+	uint32_t mask = effects.reps_cap - 1;
+	uint32_t h = effect_hash( effects.path, place, 0 ) & mask;
+	for( ; effects.reps[ h ].gen == effects.gen; h = ( h + 1 ) & mask ) {
+		wire_rep* item = &effects.reps[ h ];
+		if( item->path == effects.path && item->place == place ) return item->count++;
+	}
+	effects.reps[ h ] = ( wire_rep ){ effects.path, place, 1, effects.gen };
+	effects.reps_len += 1;
+	return 0;
 }
 
 static void effects_begin( void ) {
-	if( effects.reps_cap ) memset( effects.reps, 0, sizeof( uint32_t ) * effects.reps_cap );
+	effects.path = 0;
+	effects.reps_len = 0;
+	if( ++effects.gen == 0 ) {
+		if( effects.reps_cap ) memset( effects.reps, 0, sizeof( wire_rep ) * effects.reps_cap );
+		effects.gen = 1;
+	}
 	if( !effects.prior ) return;
 
 	int cap = 8;
@@ -1923,25 +1978,31 @@ static void effects_begin( void ) {
 	memset( effects.table, 0, sizeof( int ) * cap );
 
 	for( int i = 0; i < effects.prior; ++i ) {
-		uint32_t h = effect_hash( effects.done[ i ].place, effects.done[ i ].rep ) & effects.mask;
+		wire_done* item = &effects.done[ i ];
+		uint32_t h = effect_hash( item->path, item->place, item->rep ) & effects.mask;
 		while( effects.table[ h ] ) h = ( h + 1 ) & effects.mask;
 		effects.table[ h ] = i + 1;
 	}
 }
 
+uint64_t wire_call( uint32_t place ) {
+	uint64_t path = effects.path;
+	effects.path = effect_path( path, place, effect_rep( place ) );
+	return path;
+}
+
+void wire_back( uint64_t path ) {
+	effects.path = path;
+}
+
 bool wire_effect( uint32_t place ) {
-	if( place >= effects.reps_cap ) {
-		uint32_t cap = place * 2 + 8;
-		effects.reps = grow( effects.reps, sizeof( uint32_t ) * cap );
-		memset( effects.reps + effects.reps_cap, 0, sizeof( uint32_t ) * ( cap - effects.reps_cap ) );
-		effects.reps_cap = cap;
-	}
-	uint32_t rep = effects.reps[ place ]++;
+	uint64_t path = effects.path;
+	uint32_t rep = effect_rep( place );
 
 	if( effects.prior ) {
-		for( uint32_t h = effect_hash( place, rep ) & effects.mask; effects.table[ h ]; h = ( h + 1 ) & effects.mask ) {
+		for( uint32_t h = effect_hash( path, place, rep ) & effects.mask; effects.table[ h ]; h = ( h + 1 ) & effects.mask ) {
 			wire_done* item = &effects.done[ effects.table[ h ] - 1 ];
-			if( item->place != place || item->rep != rep ) continue;
+			if( item->path != path || item->place != place || item->rep != rep ) continue;
 			effects.slot = effects.table[ h ] - 1;
 			return false;
 		}
@@ -1952,7 +2013,7 @@ bool wire_effect( uint32_t place ) {
 		effects.done = grow( effects.done, sizeof( wire_done ) * effects.cap );
 	}
 	effects.slot = effects.len;
-	effects.done[ effects.len++ ] = ( wire_done ){ place, rep, 0 };
+	effects.done[ effects.len++ ] = ( wire_done ){ path, place, rep, 0 };
 	return true;
 }
 

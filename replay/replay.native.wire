@@ -39,6 +39,15 @@ object $bog_wire_replay {
 		say( stdin( 1 ) ?? "eof" )
 	}
 
+	action nested() {
+		after( flip )
+		say( "one" )
+		if !flag {
+			say( "two" )
+		}
+		say( stdin( 1 ) ?? "eof" )
+	}
+
 	action main() {
 		if mode == "lost" {
 			after( lost )
@@ -46,6 +55,8 @@ object $bog_wire_replay {
 			after( found )
 		} else if mode == "repeat" {
 			after( repeat )
+		} else if mode == "nested" {
+			after( nested )
 		}
 	}
 

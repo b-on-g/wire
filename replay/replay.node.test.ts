@@ -24,6 +24,11 @@ namespace $ {
 			$mol_assert_equal( run( 'repeat' ), { status: 0, stdout: 'one\ntwo\nline\n' } )
 		},
 
+		'restart counts repeats inside own action call when branch drops a call'() {
+			$mol_assert_equal( $bog_wire_cli([ 'build', root ]), 0 )
+			$mol_assert_equal( run( 'nested' ), { status: 0, stdout: 'one\ntwo\nline\n' } )
+		},
+
 	})
 
 }

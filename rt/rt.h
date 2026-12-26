@@ -151,6 +151,8 @@ bool wire_eq( const wire_type* type, wire_val left, wire_val right );
 
 wire_val wire_keep( const wire_type* type, wire_val value );
 bool wire_effect( uint32_t place );
+uint64_t wire_call( uint32_t place );
+void wire_back( uint64_t path );
 void wire_result_set( int64_t value );
 int64_t wire_result_get( void );
 wire_val wire_file( wire_val path );

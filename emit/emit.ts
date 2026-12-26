@@ -611,7 +611,7 @@ namespace $ {
 
 			if( invoke.mode === 'action' ) {
 				const args = this.args( ctx, expr.args, params )
-				push( `A_${ this.c( decl.name ) }__${ member.name }( ${ owner }, ${ args } );` )
+				push( `{ uint64_t wire_path = wire_call( ${ ++this.places } ); A_${ this.c( decl.name ) }__${ member.name }( ${ owner }, ${ args } ); wire_back( wire_path ); }` )
 				return ''
 			}
 
