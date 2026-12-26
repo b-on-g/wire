@@ -131,27 +131,12 @@ static bool dict_eq( const wire_type* type, wire_val left, wire_val right );
 static void store_release( wire_store* store );
 
 static bool boxed( const wire_type* type ) {
-	switch( type->kind ) {
-		case WIRE_TEXT:
-		case WIRE_LIST:
-		case WIRE_MAYBE:
-		case WIRE_RECORD:
-		case WIRE_DICT:
-			return true;
-		default:
-			return false;
-	}
+	return wire_boxed( type );
 }
 
-void wire_retain( const wire_type* type, wire_val value ) {
-	if( boxed( type ) && value.box ) value.box->rc += 1;
-}
-
-void wire_release( const wire_type* type, wire_val value ) {
-	if( !boxed( type ) || !value.box ) return;
-	if( --value.box->rc > 0 ) return;
-
-	const wire_type* own = value.box->type;
+void wire_free( wire_box* box ) {
+	wire_val value = { .box = box };
+	const wire_type* own = box->type;
 
 	switch( own->kind ) {
 

@@ -155,8 +155,7 @@ extern int wire_failures;
 void* wire_pool_alloc( size_t size );
 void wire_pool_free( void* block, size_t size );
 
-void wire_retain( const wire_type* type, wire_val value );
-void wire_release( const wire_type* type, wire_val value );
+void wire_free( wire_box* box );
 bool wire_eq( const wire_type* type, wire_val left, wire_val right );
 
 wire_val wire_keep( const wire_type* type, wire_val value );
@@ -229,6 +228,22 @@ int64_t wire_list_size( wire_val list );
 wire_val wire_list_join( wire_val list, wire_val separator );
 
 #define WIRE_INLINE static inline __attribute__(( always_inline ))
+
+#define WIRE_BOXED ( 1u << WIRE_TEXT | 1u << WIRE_LIST | 1u << WIRE_MAYBE | 1u << WIRE_RECORD | 1u << WIRE_DICT )
+
+WIRE_INLINE bool wire_boxed( const wire_type* type ) {
+	return WIRE_BOXED >> type->kind & 1;
+}
+
+WIRE_INLINE void wire_retain( const wire_type* type, wire_val value ) {
+	if( wire_boxed( type ) && value.box ) value.box->rc += 1;
+}
+
+WIRE_INLINE void wire_release( const wire_type* type, wire_val value ) {
+	if( !wire_boxed( type ) || !value.box ) return;
+	if( --value.box->rc > 0 ) return;
+	wire_free( value.box );
+}
 
 WIRE_INLINE int64_t wire_scan( wire_val list, wire_obj* owner, wire_calc calc, wire_kind kind, wire_val key, int64_t from ) {
 	wire_list* own = ( wire_list* ) list.box;
