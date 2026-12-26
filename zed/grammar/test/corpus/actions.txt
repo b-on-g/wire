@@ -90,12 +90,25 @@ object $bog_wire_demo {
                 (true)))))))))
 
 ================================================================================
-Ternary instruction
+Ternary instruction is an error
+:error
 ================================================================================
 
 object $bog_wire_demo {
 	action place() {
 		known ? order( id ) : none
+	}
+}
+
+--------------------------------------------------------------------------------
+
+================================================================================
+Ternary expression in arguments
+================================================================================
+
+object $bog_wire_demo {
+	action place() {
+		print( known ? "yes" : "no" )
 	}
 }
 
@@ -108,10 +121,59 @@ object $bog_wire_demo {
       (identifier)
       (parameters)
       (block
-        (ternary_expression
+        (call_expression
           (identifier)
-          (call_expression
+          (arguments
+            (ternary_expression
+              (identifier)
+              (string
+                (string_content))
+              (string
+                (string_content)))))))))
+
+================================================================================
+If condition ends before brace
+================================================================================
+
+object $bog_wire_demo {
+	action place() {
+		if x == $bog_wire_demo_rec { print( "rec" ) }
+		if ( a == $bog_wire_demo_item{ f: 1 } ) { print( "item" ) }
+	}
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (object_declaration
+    (fqn)
+    (action_definition
+      (identifier)
+      (parameters)
+      (block
+        (if_statement
+          (binary_expression
             (identifier)
-            (arguments
-              (identifier)))
-          (none))))))
+            (fqn))
+          (block
+            (call_expression
+              (identifier)
+              (arguments
+                (string
+                  (string_content))))))
+        (if_statement
+          (parenthesized_expression
+            (binary_expression
+              (identifier)
+              (make_expression
+                (fqn)
+                (entries
+                  (field_entry
+                    (identifier)
+                    (number))))))
+          (block
+            (call_expression
+              (identifier)
+              (arguments
+                (string
+                  (string_content))))))))))

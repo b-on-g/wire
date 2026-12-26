@@ -1,6 +1,7 @@
 /// <reference types="tree-sitter-cli/dsl" />
 
 const PREC = {
+	entries: -2,
 	ternary: 1,
 	coalesce: 2,
 	or: 3,
@@ -88,7 +89,7 @@ module.exports = grammar({
 
 		block: $ => seq( '{', repeat( $._statement ), '}' ),
 
-		_statement: $ => choice( $.if_statement, $._expression ),
+		_statement: $ => choice( $.if_statement, prec( -1, $._operand ) ),
 
 		if_statement: $ => seq(
 			'if',
@@ -113,8 +114,9 @@ module.exports = grammar({
 
 		maybe_type: $ => prec.left( seq( $._type, '?' ) ),
 
-		_expression: $ => choice(
-			$.ternary_expression,
+		_expression: $ => choice( $.ternary_expression, $._operand ),
+
+		_operand: $ => choice(
 			$.binary_expression,
 			$.unary_expression,
 			$.call_expression,
@@ -184,13 +186,10 @@ module.exports = grammar({
 
 		parenthesized_expression: $ => seq( '(', $._expression, ')' ),
 
-		make_expression: $ => prec( PREC.postfix, seq(
-			field( 'type', $.fqn ),
-			choice(
-				seq( '(', ')' ),
-				field( 'entries', $.entries ),
-			),
-		) ),
+		make_expression: $ => choice(
+			prec( PREC.postfix, seq( field( 'type', $.fqn ), '(', ')' ) ),
+			prec( PREC.entries, seq( field( 'type', $.fqn ), field( 'entries', $.entries ) ) ),
+		),
 
 		entries: $ => seq( '{', repeat( seq( $._entry, optional( ',' ) ) ), '}' ),
 

@@ -489,10 +489,6 @@
           "named": true
         },
         {
-          "type": "ternary_expression",
-          "named": true
-        },
-        {
           "type": "true",
           "named": true
         },
