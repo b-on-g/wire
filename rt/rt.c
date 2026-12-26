@@ -2,9 +2,11 @@
 #include "rt.h"
 #include "hamt.h"
 
+#include <errno.h>
 #include <setjmp.h>
 
 #ifdef _WIN32
+#include <io.h>
 #include <process.h>
 #else
 #include <arpa/inet.h>
@@ -1686,29 +1688,65 @@ wire_val wire_stdin( int64_t index ) {
 	return wire_read( input.obj, &stdin_member, &key, NULL );
 }
 
-static void stdin_pull( void ) {
-	wire_buf buf = { 0 };
-	int got = 0;
-	int ch;
+static struct {
+	char* data;
+	size_t len;
+	size_t cap;
+	size_t pos;
+} inbuf;
 
-	while( ( ch = fgetc( stdin ) ) != EOF ) {
-		got = 1;
-		if( ch == '\n' ) break;
-		char byte = ( char ) ch;
-		wire_buf_lit( &buf, &byte, 1 );
+static bool stdin_fill( void ) {
+	if( inbuf.pos ) {
+		memmove( inbuf.data, inbuf.data + inbuf.pos, inbuf.len - inbuf.pos );
+		inbuf.len -= inbuf.pos;
+		inbuf.pos = 0;
 	}
+	if( inbuf.cap - inbuf.len < 4096 ) {
+		inbuf.cap = inbuf.cap * 2 + 65536;
+		inbuf.data = grow( inbuf.data, inbuf.cap );
+	}
+	while( true ) {
+#ifdef _WIN32
+		int got = _read( 0, inbuf.data + inbuf.len, ( unsigned ) ( inbuf.cap - inbuf.len ) );
+#else
+		ssize_t got = read( 0, inbuf.data + inbuf.len, inbuf.cap - inbuf.len );
+		if( got < 0 && errno == EINTR ) continue;
+#endif
+		if( got <= 0 ) return false;
+		inbuf.len += ( size_t ) got;
+		return true;
+	}
+}
 
-	if( !got ) {
-		input.eof = true;
-		free( buf.data );
-	} else {
-		if( buf.len && buf.data[ buf.len - 1 ] == '\r' ) buf.len -= 1;
-		if( input.len == input.cap ) {
-			input.cap = input.cap * 2 + 16;
-			input.lines = grow( input.lines, sizeof( wire_val ) * input.cap );
+static void stdin_line( const char* bytes, size_t len ) {
+	if( len && bytes[ len - 1 ] == '\r' ) len -= 1;
+	if( input.len == input.cap ) {
+		input.cap = input.cap * 2 + 16;
+		input.lines = grow( input.lines, sizeof( wire_val ) * input.cap );
+	}
+	input.lines[ input.len++ ] = text_raw( bytes, ( int64_t ) len );
+}
+
+static void stdin_pull( void ) {
+	int64_t before = input.len;
+
+	while( true ) {
+		while( inbuf.pos < inbuf.len ) {
+			char* start = inbuf.data + inbuf.pos;
+			char* end = memchr( start, '\n', inbuf.len - inbuf.pos );
+			if( !end ) break;
+			stdin_line( start, ( size_t ) ( end - start ) );
+			inbuf.pos += ( size_t ) ( end - start ) + 1;
 		}
-		input.lines[ input.len++ ] = text_raw( buf.data ? buf.data : "", buf.len );
-		free( buf.data );
+		if( input.len > before ) break;
+		if( stdin_fill() ) continue;
+		if( inbuf.len > inbuf.pos ) {
+			stdin_line( inbuf.data + inbuf.pos, inbuf.len - inbuf.pos );
+			inbuf.pos = inbuf.len;
+		} else {
+			input.eof = true;
+		}
+		break;
 	}
 
 	wire_ids waiters = ids_take( &input.waiters );
