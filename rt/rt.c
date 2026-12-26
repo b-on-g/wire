@@ -857,7 +857,10 @@ typedef enum { FRESH, DOUBT, STALE } wire_state;
 typedef enum { NODE_ATOM, NODE_OBJ } wire_node_kind;
 
 typedef struct {
-	wire_id* items;
+	union {
+		wire_id* items;
+		wire_id one;
+	};
 	int len;
 	int cap;
 } wire_ids;
@@ -933,23 +936,39 @@ static wire_node* node_of( wire_id id ) {
 	return node;
 }
 
+static wire_id* ids_at( wire_ids* ids ) {
+	return ids->cap ? ids->items : &ids->one;
+}
+
 static void ids_push( wire_ids* ids, wire_id id ) {
-	if( ids->len == ids->cap ) {
-		ids->cap = ids->cap * 2 + 4;
+	if( !ids->cap ) {
+		if( !ids->len ) {
+			ids->one = id;
+			ids->len = 1;
+			return;
+		}
+		wire_id one = ids->one;
+		ids->items = grow( NULL, sizeof( wire_id ) * 4 );
+		ids->items[ 0 ] = one;
+		ids->cap = 4;
+	} else if( ids->len == ids->cap ) {
+		ids->cap = ids->cap * 2;
 		ids->items = grow( ids->items, sizeof( wire_id ) * ids->cap );
 	}
 	ids->items[ ids->len++ ] = id;
 }
 
 static bool ids_has( wire_ids* ids, wire_id id ) {
-	for( int i = 0; i < ids->len; ++i ) if( same( ids->items[ i ], id ) ) return true;
+	wire_id* items = ids_at( ids );
+	for( int i = 0; i < ids->len; ++i ) if( same( items[ i ], id ) ) return true;
 	return false;
 }
 
 static void ids_drop( wire_ids* ids, wire_id id ) {
+	wire_id* items = ids_at( ids );
 	int keep = 0;
 	for( int i = 0; i < ids->len; ++i ) {
-		if( !same( ids->items[ i ], id ) ) ids->items[ keep++ ] = ids->items[ i ];
+		if( !same( items[ i ], id ) ) items[ keep++ ] = items[ i ];
 	}
 	ids->len = keep;
 }
@@ -961,7 +980,7 @@ static wire_ids ids_take( wire_ids* ids ) {
 }
 
 static void ids_free( wire_ids* ids ) {
-	free( ids->items );
+	if( ids->cap ) free( ids->items );
 	*ids = ( wire_ids ){ 0 };
 }
 
@@ -1029,23 +1048,23 @@ static void mark( wire_id start, wire_state state ) {
 
 	wire_ids* stack = &rt.marks;
 	stack->len = 0;
-	for( int i = 0; i < first->subs.len; ++i ) ids_push( stack, first->subs.items[ i ] );
+	for( int i = 0; i < first->subs.len; ++i ) ids_push( stack, ids_at( &first->subs )[ i ] );
 
 	while( stack->len ) {
-		wire_node* node = get( stack->items[ --stack->len ] );
+		wire_node* node = get( ids_at( stack )[ --stack->len ] );
 		if( !node || node->state != FRESH ) continue;
 		node->state = DOUBT;
-		for( int i = 0; i < node->subs.len; ++i ) ids_push( stack, node->subs.items[ i ] );
+		for( int i = 0; i < node->subs.len; ++i ) ids_push( stack, ids_at( &node->subs )[ i ] );
 	}
 }
 
 static void unlink_pubs( wire_id id ) {
 	wire_ids* pubs = &node_of( id )->pubs;
 	for( int i = 0; i < pubs->len; ++i ) {
-		wire_node* dep = get( pubs->items[ i ] );
+		wire_node* dep = get( ids_at( pubs )[ i ] );
 		if( !dep ) continue;
 		ids_drop( &dep->subs, id );
-		if( !dep->subs.len ) touch( pubs->items[ i ] );
+		if( !dep->subs.len ) touch( ids_at( pubs )[ i ] );
 	}
 	pubs->len = 0;
 }
@@ -1065,11 +1084,11 @@ static void release_kids( wire_id id, const wire_id* keep ) {
 	node_of( id )->kids_gone = 0;
 	bool kept = false;
 	for( int i = 0; i < kids.len; ++i ) {
-		if( keep && same( *keep, kids.items[ i ] ) ) kept = true;
-		else destroy( kids.items[ i ] );
+		if( keep && same( *keep, ids_at( &kids )[ i ] ) ) kept = true;
+		else destroy( ids_at( &kids )[ i ] );
 	}
 	wire_node* node = node_of( id );
-	if( node->kids.items ) ids_free( &kids );
+	if( node->kids.len || node->kids.cap ) ids_free( &kids );
 	else {
 		kids.len = 0;
 		node->kids = kids;
@@ -1358,8 +1377,8 @@ static void destroy( wire_id id ) {
 		if( host && ++ host->kids_gone * 2 > host->kids.len ) {
 			int keep = 0;
 			for( int i = 0; i < host->kids.len; ++i ) {
-				wire_id kid = host->kids.items[ i ];
-				if( !same( kid, id ) && get( kid ) ) host->kids.items[ keep++ ] = kid;
+				wire_id kid = ids_at( &host->kids )[ i ];
+				if( !same( kid, id ) && get( kid ) ) ids_at( &host->kids )[ keep++ ] = kid;
 			}
 			host->kids.len = keep;
 			host->kids_gone = 0;
@@ -1367,19 +1386,19 @@ static void destroy( wire_id id ) {
 	}
 
 	for( int i = 0; i < pubs.len; ++i ) {
-		wire_node* dep = get( pubs.items[ i ] );
+		wire_node* dep = get( ids_at( &pubs )[ i ] );
 		if( !dep ) continue;
 		ids_drop( &dep->subs, id );
-		if( !dep->subs.len ) touch( pubs.items[ i ] );
+		if( !dep->subs.len ) touch( ids_at( &pubs )[ i ] );
 	}
 
 	for( int i = 0; i < subs.len; ++i ) {
-		wire_node* sub = get( subs.items[ i ] );
+		wire_node* sub = get( ids_at( &subs )[ i ] );
 		if( sub ) ids_drop( &sub->pubs, id );
-		mark( subs.items[ i ], STALE );
+		mark( ids_at( &subs )[ i ], STALE );
 	}
 
-	for( int i = 0; i < kids.len; ++i ) destroy( kids.items[ i ] );
+	for( int i = 0; i < kids.len; ++i ) destroy( ids_at( &kids )[ i ] );
 
 	if( kind == NODE_ATOM ) {
 		if( has_value ) wire_release( member->type, value );
@@ -1437,15 +1456,15 @@ static void reap( void ) {
 		wire_ids touched = rt.touched;
 		rt.touched = rt.spare;
 		rt.touched.len = 0;
-		for( int i = 0; i < touched.len; ++i ) evict( touched.items[ i ] );
+		for( int i = 0; i < touched.len; ++i ) evict( ids_at( &touched )[ i ] );
 		rt.spare = touched;
 
 		wire_ids orphans = rt.orphans;
 		rt.orphans = rt.spare;
 		rt.orphans.len = 0;
 		for( int i = 0; i < orphans.len; ++i ) {
-			wire_node* node = get( orphans.items[ i ] );
-			if( node && !node->has_owner && !node->root ) destroy( orphans.items[ i ] );
+			wire_node* node = get( ids_at( &orphans )[ i ] );
+			if( node && !node->has_owner && !node->root ) destroy( ids_at( &orphans )[ i ] );
 		}
 		rt.spare = orphans;
 	}
@@ -1526,7 +1545,7 @@ static void calc( wire_id id, const wire_val* next ) {
 
 	if( changed ) {
 		node = node_of( id );
-		for( int i = 0; i < node->subs.len; ++i ) mark( node->subs.items[ i ], STALE );
+		for( int i = 0; i < node->subs.len; ++i ) mark( ids_at( &node->subs )[ i ], STALE );
 	}
 
 	if( !put ) touch( id );
@@ -1539,7 +1558,7 @@ static void refresh( wire_id id ) {
 
 	if( node->state == DOUBT ) {
 		for( int i = 0; i < node->pubs.len; ++i ) {
-			wire_id pub = node->pubs.items[ i ];
+			wire_id pub = ids_at( &node->pubs )[ i ];
 			refresh( pub );
 			wire_node* dep = get( pub );
 			node = get( id );
@@ -1750,7 +1769,7 @@ static void stdin_pull( void ) {
 	}
 
 	wire_ids waiters = ids_take( &input.waiters );
-	for( int i = 0; i < waiters.len; ++i ) mark( waiters.items[ i ], STALE );
+	for( int i = 0; i < waiters.len; ++i ) mark( ids_at( &waiters )[ i ], STALE );
 	ids_free( &waiters );
 }
 
@@ -1967,7 +1986,7 @@ static bool net_step( void ) {
 
 	if( news ) {
 		wire_ids waiters = ids_take( &net.waiters );
-		for( int i = 0; i < waiters.len; ++i ) mark( waiters.items[ i ], STALE );
+		for( int i = 0; i < waiters.len; ++i ) mark( ids_at( &waiters )[ i ], STALE );
 		ids_free( &waiters );
 	}
 
