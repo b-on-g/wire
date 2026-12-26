@@ -754,6 +754,8 @@ static struct {
 	wire_frame* frame;
 	wire_ids touched;
 	wire_ids orphans;
+	wire_ids spare;
+	wire_ids marks;
 	wire_obj** garbage;
 	int garbage_len;
 	int garbage_cap;
@@ -827,11 +829,15 @@ static wire_id alloc( wire_node_kind kind, const wire_id* owner, bool root ) {
 			rt.nodes = grow( rt.nodes, sizeof( wire_node ) * rt.cap );
 		}
 		idx = rt.len++;
-		rt.nodes[ idx ].gen = 0;
+		rt.nodes[ idx ] = ( wire_node ){ 0 };
 	}
 
-	uint32_t gen = rt.nodes[ idx ].gen;
-	rt.nodes[ idx ] = ( wire_node ){ .gen = gen, .alive = true, .kind = kind, .state = STALE, .root = root, .map = -1 };
+	wire_node* slot = &rt.nodes[ idx ];
+	uint32_t gen = slot->gen;
+	wire_ids kids = slot->kids;
+	wire_ids pubs = slot->pubs;
+	wire_ids subs = slot->subs;
+	*slot = ( wire_node ){ .gen = gen, .alive = true, .kind = kind, .state = STALE, .root = root, .map = -1, .kids = kids, .pubs = pubs, .subs = subs };
 	wire_id id = { idx, gen };
 
 	if( owner && get( *owner ) ) {
@@ -858,39 +864,33 @@ static void track( wire_id dep ) {
 }
 
 static void mark( wire_id start, wire_state state ) {
-	wire_ids stack = { 0 };
-	wire_ids states = { 0 };
-	ids_push( &stack, start );
-	ids_push( &states, ( wire_id ){ state, 0 } );
+	wire_node* first = get( start );
+	if( !first || first->state >= state ) return;
+	wire_state was = first->state;
+	first->state = state;
+	if( was != FRESH ) return;
 
-	while( stack.len ) {
-		wire_id id = stack.items[ --stack.len ];
-		wire_state next = ( wire_state ) states.items[ --states.len ].idx;
-		wire_node* node = get( id );
-		if( !node ) continue;
-		wire_state was = node->state;
-		if( was >= next ) continue;
-		node->state = next;
-		if( was != FRESH ) continue;
-		for( int i = 0; i < node->subs.len; ++i ) {
-			ids_push( &stack, node->subs.items[ i ] );
-			ids_push( &states, ( wire_id ){ DOUBT, 0 } );
-		}
+	wire_ids* stack = &rt.marks;
+	stack->len = 0;
+	for( int i = 0; i < first->subs.len; ++i ) ids_push( stack, first->subs.items[ i ] );
+
+	while( stack->len ) {
+		wire_node* node = get( stack->items[ --stack->len ] );
+		if( !node || node->state != FRESH ) continue;
+		node->state = DOUBT;
+		for( int i = 0; i < node->subs.len; ++i ) ids_push( stack, node->subs.items[ i ] );
 	}
-
-	ids_free( &stack );
-	ids_free( &states );
 }
 
 static void unlink_pubs( wire_id id ) {
-	wire_ids pubs = ids_take( &node_of( id )->pubs );
-	for( int i = 0; i < pubs.len; ++i ) {
-		wire_node* dep = get( pubs.items[ i ] );
+	wire_ids* pubs = &node_of( id )->pubs;
+	for( int i = 0; i < pubs->len; ++i ) {
+		wire_node* dep = get( pubs->items[ i ] );
 		if( !dep ) continue;
 		ids_drop( &dep->subs, id );
-		if( !dep->subs.len ) touch( pubs.items[ i ] );
+		if( !dep->subs.len ) touch( pubs->items[ i ] );
 	}
-	ids_free( &pubs );
+	pubs->len = 0;
 }
 
 static void adopt( wire_id owner, wire_id kid ) {
@@ -906,11 +906,18 @@ static void destroy( wire_id id );
 static void release_kids( wire_id id, const wire_id* keep ) {
 	wire_ids kids = ids_take( &node_of( id )->kids );
 	node_of( id )->kids_gone = 0;
+	bool kept = false;
 	for( int i = 0; i < kids.len; ++i ) {
-		if( keep && same( *keep, kids.items[ i ] ) ) ids_push( &node_of( id )->kids, kids.items[ i ] );
+		if( keep && same( *keep, kids.items[ i ] ) ) kept = true;
 		else destroy( kids.items[ i ] );
 	}
-	ids_free( &kids );
+	wire_node* node = node_of( id );
+	if( node->kids.items ) ids_free( &kids );
+	else {
+		kids.len = 0;
+		node->kids = kids;
+	}
+	if( kept ) ids_push( &node->kids, *keep );
 }
 
 enum { SLOT_EMPTY = -1, SLOT_GONE = -2 };
@@ -1242,9 +1249,11 @@ static void destroy( wire_id id ) {
 		rt.garbage[ rt.garbage_len++ ] = obj;
 	}
 
-	ids_free( &kids );
-	ids_free( &pubs );
-	ids_free( &subs );
+	wire_node* slot = &rt.nodes[ id.idx ];
+	kids.len = pubs.len = subs.len = 0;
+	slot->kids = kids;
+	slot->pubs = pubs;
+	slot->subs = subs;
 }
 
 static void evict( wire_id id ) {
@@ -1268,16 +1277,20 @@ static void evict( wire_id id ) {
 
 static void reap( void ) {
 	while( rt.touched.len || rt.orphans.len ) {
-		wire_ids touched = ids_take( &rt.touched );
+		wire_ids touched = rt.touched;
+		rt.touched = rt.spare;
+		rt.touched.len = 0;
 		for( int i = 0; i < touched.len; ++i ) evict( touched.items[ i ] );
-		ids_free( &touched );
+		rt.spare = touched;
 
-		wire_ids orphans = ids_take( &rt.orphans );
+		wire_ids orphans = rt.orphans;
+		rt.orphans = rt.spare;
+		rt.orphans.len = 0;
 		for( int i = 0; i < orphans.len; ++i ) {
 			wire_node* node = get( orphans.items[ i ] );
 			if( node && !node->has_owner && !node->root ) destroy( orphans.items[ i ] );
 		}
-		ids_free( &orphans );
+		rt.spare = orphans;
 	}
 }
 
@@ -1356,10 +1369,7 @@ static void calc( wire_id id, const wire_val* next ) {
 
 	if( changed ) {
 		node = node_of( id );
-		wire_ids subs = { 0 };
-		for( int i = 0; i < node->subs.len; ++i ) ids_push( &subs, node->subs.items[ i ] );
-		for( int i = 0; i < subs.len; ++i ) mark( subs.items[ i ], STALE );
-		ids_free( &subs );
+		for( int i = 0; i < node->subs.len; ++i ) mark( node->subs.items[ i ], STALE );
 	}
 
 	if( !put ) touch( id );
@@ -1371,19 +1381,15 @@ static void refresh( wire_id id ) {
 	if( node->busy ) fail( "cyclic dependency" );
 
 	if( node->state == DOUBT ) {
-		wire_ids pubs = { 0 };
-		for( int i = 0; i < node->pubs.len; ++i ) ids_push( &pubs, node->pubs.items[ i ] );
-		for( int i = 0; i < pubs.len; ++i ) {
-			refresh( pubs.items[ i ] );
-			wire_node* dep = get( pubs.items[ i ] );
-			wire_node* now = get( id );
-			if( !now ) break;
-			if( dep && dep->waiting ) now->state = STALE;
-			if( now->state != DOUBT ) break;
+		for( int i = 0; i < node->pubs.len; ++i ) {
+			wire_id pub = node->pubs.items[ i ];
+			refresh( pub );
+			wire_node* dep = get( pub );
+			node = get( id );
+			if( !node ) return;
+			if( dep && dep->waiting ) node->state = STALE;
+			if( node->state != DOUBT ) break;
 		}
-		ids_free( &pubs );
-		node = get( id );
-		if( !node ) return;
 		if( node->state == DOUBT ) node->state = FRESH;
 	}
 
