@@ -796,8 +796,10 @@ typedef struct wire_frame {
 
 static const wire_id none = { UINT32_MAX, 0 };
 
+enum { PAGE_BITS = 10, PAGE_SIZE = 1 << PAGE_BITS };
+
 static struct {
-	wire_node* nodes;
+	wire_node** pages;
 	uint32_t len;
 	uint32_t cap;
 	uint32_t* free;
@@ -814,13 +816,17 @@ static struct {
 	int garbage_cap;
 } rt = { .current = { UINT32_MAX, 0 } };
 
+static wire_node* slot_of( uint32_t idx ) {
+	return &rt.pages[ idx >> PAGE_BITS ][ idx & ( PAGE_SIZE - 1 ) ];
+}
+
 static bool same( wire_id left, wire_id right ) {
 	return left.idx == right.idx && left.gen == right.gen;
 }
 
 static wire_node* get( wire_id id ) {
 	if( id.idx >= rt.len ) return NULL;
-	wire_node* node = &rt.nodes[ id.idx ];
+	wire_node* node = slot_of( id.idx );
 	if( !node->alive || node->gen != id.gen ) return NULL;
 	return node;
 }
@@ -878,14 +884,16 @@ static wire_id alloc( wire_node_kind kind, const wire_id* owner, bool root ) {
 		idx = rt.free[ --rt.free_len ];
 	} else {
 		if( rt.len == rt.cap ) {
-			rt.cap = rt.cap * 2 + 64;
-			rt.nodes = grow( rt.nodes, sizeof( wire_node ) * rt.cap );
+			uint32_t pages = rt.cap >> PAGE_BITS;
+			rt.pages = grow( rt.pages, sizeof( wire_node* ) * ( pages + 1 ) );
+			rt.pages[ pages ] = grow( NULL, sizeof( wire_node ) * PAGE_SIZE );
+			rt.cap += PAGE_SIZE;
 		}
 		idx = rt.len++;
-		rt.nodes[ idx ] = ( wire_node ){ 0 };
+		*slot_of( idx ) = ( wire_node ){ 0 };
 	}
 
-	wire_node* slot = &rt.nodes[ idx ];
+	wire_node* slot = slot_of( idx );
 	uint32_t gen = slot->gen;
 	wire_ids kids = slot->kids;
 	wire_ids pubs = slot->pubs;
@@ -894,8 +902,8 @@ static wire_id alloc( wire_node_kind kind, const wire_id* owner, bool root ) {
 	wire_id id = { idx, gen };
 
 	if( owner && get( *owner ) ) {
-		rt.nodes[ idx ].has_owner = true;
-		rt.nodes[ idx ].owner = *owner;
+		slot->has_owner = true;
+		slot->owner = *owner;
 		ids_push( &node_of( *owner )->kids, id );
 	} else if( !root ) {
 		orphan( id );
@@ -1300,7 +1308,7 @@ static void destroy( wire_id id ) {
 		rt.garbage[ rt.garbage_len++ ] = obj;
 	}
 
-	wire_node* slot = &rt.nodes[ id.idx ];
+	wire_node* slot = slot_of( id.idx );
 	kids.len = pubs.len = subs.len = 0;
 	slot->kids = kids;
 	slot->pubs = pubs;
@@ -1939,7 +1947,7 @@ void wire_sync( void ) {
 
 int64_t wire_alive( void ) {
 	int64_t count = 0;
-	for( uint32_t i = 0; i < rt.len; ++i ) if( rt.nodes[ i ].alive ) count += 1;
+	for( uint32_t i = 0; i < rt.len; ++i ) if( slot_of( i )->alive ) count += 1;
 	return count;
 }
 
