@@ -50,10 +50,13 @@ typedef struct {
 	char bytes[];
 } wire_text;
 
+typedef struct wire_store wire_store;
+
 typedef struct {
 	wire_box head;
 	int64_t len;
-	wire_val items[];
+	wire_val* items;
+	wire_store* store;
 } wire_list;
 
 typedef struct {

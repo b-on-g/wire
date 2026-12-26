@@ -125,13 +125,8 @@ static void* value_alloc( size_t size, const wire_type* type ) {
 	return box;
 }
 
-static void* value_grow( void* value, size_t size ) {
-	wire_box* box = pool_grow( value, ( ( wire_box* ) value )->size, size );
-	box->size = ( uint32_t ) size;
-	return box;
-}
-
 static bool dict_eq( const wire_type* type, wire_val left, wire_val right );
+static void store_release( wire_store* store );
 
 static bool boxed( const wire_type* type ) {
 	switch( type->kind ) {
@@ -159,10 +154,7 @@ void wire_release( const wire_type* type, wire_val value ) {
 	switch( own->kind ) {
 
 		case WIRE_LIST: {
-			wire_list* list = ( wire_list* ) value.box;
-			if( boxed( own->item ) ) {
-				for( int64_t i = 0; i < list->len; ++i ) wire_release( own->item, list->items[ i ] );
-			}
+			store_release( ( ( wire_list* ) value.box )->store );
 			break;
 		}
 
@@ -500,8 +492,78 @@ wire_val wire_record_get( wire_val record, int index ) {
 	return own->fields[ index ];
 }
 
+struct wire_store {
+	int64_t rc;
+	const wire_type* item;
+	int64_t used;
+	int64_t cap;
+	wire_val items[];
+};
+
+static size_t store_size( int64_t cap ) {
+	return sizeof( wire_store ) + sizeof( wire_val ) * cap;
+}
+
+static wire_store* store_new( const wire_type* item, int64_t cap ) {
+	wire_store* store = box_alloc( store_size( cap ) );
+	store->rc = 1;
+	store->item = item;
+	store->cap = cap;
+	return store;
+}
+
+static void store_release( wire_store* store ) {
+	if( !store || --store->rc > 0 ) return;
+	if( boxed( store->item ) ) {
+		for( int64_t i = 0; i < store->used; ++i ) wire_release( store->item, store->items[ i ] );
+	}
+	box_free( store, store_size( store->cap ) );
+}
+
+static wire_list* list_out( wire_list_builder* builder ) {
+	return ( wire_list* ) scope.items[ builder->slot ].value.box;
+}
+
+static void list_reserve( wire_list_builder* builder, wire_list* out, int64_t extra ) {
+	wire_store* store = out->store;
+	int64_t need = out->len + extra;
+	if( store && store->used == out->len && need <= store->cap ) return;
+
+	int64_t cap = store ? store->cap * 2 : builder->cap;
+	if( cap < need ) cap = need;
+	if( cap < 4 ) cap = 4;
+
+	if( store && store->rc == 1 ) {
+		for( int64_t i = out->len; i < store->used; ++i ) wire_release( store->item, store->items[ i ] );
+		store->used = out->len;
+		store = pool_grow( store, store_size( store->cap ), store_size( cap ) );
+		store->cap = cap;
+	} else {
+		wire_store* next = store_new( builder->type->item, cap );
+		if( out->len ) {
+			memcpy( next->items, out->items, sizeof( wire_val ) * out->len );
+			if( boxed( next->item ) ) {
+				for( int64_t i = 0; i < out->len; ++i ) wire_retain( next->item, next->items[ i ] );
+			}
+		}
+		next->used = out->len;
+		store_release( store );
+		store = next;
+	}
+
+	out->store = store;
+	out->items = store->items;
+}
+
+static void list_share( wire_list* out, wire_list* own, int64_t len ) {
+	own->store->rc += 1;
+	out->store = own->store;
+	out->items = own->items;
+	out->len = len;
+}
+
 void wire_list_begin_cap( wire_list_builder* builder, const wire_type* type, int64_t cap ) {
-	wire_list* list = value_alloc( sizeof( wire_list ) + sizeof( wire_val ) * cap, type );
+	wire_list* list = value_alloc( sizeof( wire_list ), type );
 	*builder = ( wire_list_builder ){ type, hold( type, ( wire_val ){ .box = &list->head }, NULL ), cap };
 }
 
@@ -512,18 +574,19 @@ void wire_list_begin( wire_list_builder* builder, const wire_type* type ) {
 void wire_list_run( wire_list_builder* builder, wire_val list, int64_t from, int64_t to ) {
 	if( to <= from ) return;
 	wire_list* own = ( wire_list* ) list.box;
-	wire_list* out = ( wire_list* ) scope.items[ builder->slot ].value.box;
-	int64_t count = to - from;
-	if( out->len + count > builder->cap ) {
-		while( out->len + count > builder->cap ) builder->cap = builder->cap * 2;
-		out = value_grow( out, sizeof( wire_list ) + sizeof( wire_val ) * builder->cap );
-		scope.items[ builder->slot ].value.box = &out->head;
+	wire_list* out = list_out( builder );
+	if( !out->len && !from && !out->store ) {
+		list_share( out, own, to );
+		return;
 	}
+	int64_t count = to - from;
+	list_reserve( builder, out, count );
 	memcpy( out->items + out->len, own->items + from, sizeof( wire_val ) * count );
 	if( boxed( builder->type->item ) ) {
 		for( int64_t i = from; i < to; ++i ) wire_retain( builder->type->item, own->items[ i ] );
 	}
 	out->len += count;
+	out->store->used = out->len;
 }
 
 wire_val wire_list_same( const wire_type* type, wire_val list ) {
@@ -555,29 +618,15 @@ wire_val wire_list_upsert_at( const wire_type* type, wire_val list, int64_t at, 
 }
 
 void wire_list_add( wire_list_builder* builder, wire_val item ) {
-	wire_list* list = ( wire_list* ) scope.items[ builder->slot ].value.box;
-	if( list->len == builder->cap ) {
-		builder->cap = builder->cap * 2;
-		list = value_grow( list, sizeof( wire_list ) + sizeof( wire_val ) * builder->cap );
-		scope.items[ builder->slot ].value.box = &list->head;
-	}
+	wire_list* list = list_out( builder );
+	list_reserve( builder, list, 1 );
 	wire_retain( builder->type->item, item );
 	list->items[ list->len++ ] = item;
+	list->store->used = list->len;
 }
 
 void wire_list_add_all( wire_list_builder* builder, wire_val list ) {
-	wire_list* own = ( wire_list* ) list.box;
-	wire_list* out = ( wire_list* ) scope.items[ builder->slot ].value.box;
-	if( out->len + own->len > builder->cap ) {
-		while( out->len + own->len > builder->cap ) builder->cap = builder->cap * 2;
-		out = value_grow( out, sizeof( wire_list ) + sizeof( wire_val ) * builder->cap );
-		scope.items[ builder->slot ].value.box = &out->head;
-	}
-	memcpy( out->items + out->len, own->items, sizeof( wire_val ) * own->len );
-	if( boxed( builder->type->item ) ) {
-		for( int64_t i = 0; i < own->len; ++i ) wire_retain( builder->type->item, own->items[ i ] );
-	}
-	out->len += own->len;
+	wire_list_run( builder, list, 0, ( ( wire_list* ) list.box )->len );
 }
 
 wire_val wire_list_end( wire_list_builder* builder ) {

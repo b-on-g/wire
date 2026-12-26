@@ -40,4 +40,26 @@ object $bog_wire_list_test {
 		assert( [ [ 1, 2 ], [ 3 ] ].get( 1 )?.size == 1 )
 	}
 
+	base() {
+		return [ 1, 2, 3 ]
+	}
+
+	action append_keeps_every_version() {
+		assert( [ ... base, 4 ] == [ 1, 2, 3, 4 ] )
+		assert( [ ... base, 5 ] == [ 1, 2, 3, 5 ] )
+		assert( base == [ 1, 2, 3 ] )
+		assert( [ ... [ ... base, 4 ], 6 ] == [ 1, 2, 3, 4, 6 ] )
+		assert( [ 0, ... base ] == [ 0, 1, 2, 3 ] )
+	}
+
+	push( acc: list int, item: int ) {
+		return [ ... acc, item, item ]
+	}
+
+	action fold_appends_to_own_list() {
+		assert( base.fold( push, [ 0 ] ) == [ 0, 1, 1, 2, 2, 3, 3 ] )
+		assert( base.fold( push, base ) == [ 1, 2, 3, 1, 1, 2, 2, 3, 3 ] )
+		assert( base == [ 1, 2, 3 ] )
+	}
+
 }
