@@ -270,6 +270,11 @@ namespace $ {
 				return !!callee && this.pure( callee ) && expr.args.every( arg => this.reads_params_only( arg ) )
 			}
 
+			if( expr.kind === 'name' && ref?.kind === 'member' && this.types.get( expr )?.kind === 'method' ) {
+				const callee = this.member( this.decls.get( ref.owner ) as Owner, ref.member )
+				return !!callee && this.pure( callee )
+			}
+
 			if( ref && ![ 'param', 'field', 'list', 'text', 'dict', 'fail', 'failed' ].includes( ref.kind ) ) return false
 
 			switch( expr.kind ) {

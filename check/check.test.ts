@@ -493,11 +493,15 @@ namespace $ {
 				'	indirect( value: int ) { return reads( value ) }',
 				'	good( acc: int, item: int ) { return acc + deep( item ) }',
 				'	bad( acc: int, item: int ) { return acc + indirect( item ) }',
+				'	mapped( acc: int, item: list int ) { return acc + item.map( twice ).sum }',
+				'	unmapped( acc: int, item: list int ) { return acc + item.map( reads ).sum }',
+				'	nested() { return [ [ 1 ] ].fold( mapped, 0 ) + [ [ 1 ] ].fold( unmapped, 0 ) }',
 				'	ok() { return items.fold( good, 0 ) }',
 				'	not_ok() { return items.fold( bad, 0 ) }',
 				'}',
 			), [
-				'bad must read only its params @11',
+				'unmapped must read only its params @12',
+				'bad must read only its params @14',
 			] )
 		},
 
