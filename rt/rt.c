@@ -1826,6 +1826,7 @@ static bool stdin_fill( void ) {
 		inbuf.cap = inbuf.cap * 2 + 65536;
 		inbuf.data = grow( inbuf.data, inbuf.cap );
 	}
+	fflush( stdout );
 	while( true ) {
 #ifdef _WIN32
 		int got = _read( 0, inbuf.data + inbuf.len, ( unsigned ) ( inbuf.cap - inbuf.len ) );
