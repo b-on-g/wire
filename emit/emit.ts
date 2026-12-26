@@ -689,6 +689,17 @@ namespace $ {
 					else push( `wire_val ${ out } = wire_list_drop( ${ head }, ${ key } );` )
 					break
 				}
+				case 'filter': {
+					if( fn.scan ) push( `wire_val ${ out } = wire_list_drop_pure( ${ this.type( type ) }, ${ list }, ${ fn.owner }, ${ fn.scan }, ( wire_val ){ .b = false } );` )
+					else push( `wire_val ${ out } = wire_list_drop( ${ head }, ( wire_val ){ .b = false } );` )
+					break
+				}
+				case 'any': case 'all': {
+					const key = `( wire_val ){ .b = ${ op === 'all' ? 'false' : 'true' } }`
+					const index = fn.scan ? `wire_scan( ${ list }, ${ fn.owner }, ${ fn.scan }, ${ key }, 0 )` : `wire_list_index( ${ list }, ${ fn.owner }, ${ fn.descriptor }, ${ key } )`
+					push( `wire_val ${ out } = { .b = ${ index } ${ op === 'all' ? '<' : '>=' } 0 };` )
+					break
+				}
 				case 'upsert': {
 					const item = ( type as { item: Type } ).item
 					const key = value_of( 1, fn.value )

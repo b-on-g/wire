@@ -62,6 +62,45 @@ object $bog_wire_list_test {
 		assert( base == [ 1, 2, 3 ] )
 	}
 
+	solid limit( next?: int ) {
+		return next ?? 2
+	}
+
+	odd( item: int ) {
+		return item % 2 == 1
+	}
+
+	small( item: int ) {
+		return item < limit
+	}
+
+	short( name: text ) {
+		return name.size < 2
+	}
+
+	action filter_keeps_matching() {
+		assert( [ 1, 2, 3, 4, 5 ].filter( odd ) == [ 1, 3, 5 ] )
+		assert( [ 2, 4 ].filter( odd ) == [] )
+		assert( empty.filter( odd ) == [] )
+		assert( names.filter( short ) == names )
+		assert( base.filter( small ) == [ 1 ] )
+		limit( 3 )
+		assert( base.filter( small ) == [ 1, 2 ] )
+	}
+
+	action any_and_all_test_items() {
+		assert( base.any( odd ) )
+		assert( ![ 2, 4 ].any( odd ) )
+		assert( !empty.any( odd ) )
+		assert( !base.all( odd ) )
+		assert( [ 1, 3 ].all( odd ) )
+		assert( empty.all( odd ) )
+		assert( names.all( short ) )
+		assert( base.any( small ) && !base.all( small ) )
+		limit( 9 )
+		assert( base.all( small ) )
+	}
+
 	long(): text {
 		return "жжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжконец"
 	}

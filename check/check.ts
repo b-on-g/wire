@@ -840,7 +840,7 @@ namespace $ {
 		}
 
 		list_call( target: { kind: 'list' | 'maybe', item: Type }, name: string, expr: Extract< Expr, { kind: 'call' } >, scope: Scope ): Type {
-			const arity: Record_< number > = { map: 1, sort: 1, find: 2, drop: 2, upsert: 3, join: 1, fold: 2, get: 1 }
+			const arity: Record_< number > = { map: 1, sort: 1, find: 2, drop: 2, upsert: 3, join: 1, fold: 2, get: 1, filter: 1, any: 1, all: 1 }
 			if( !Object.hasOwn( arity, name ) ) return this.fail( expr.callee.span, `List has no ${ name }` )
 			if( expr.args.length !== arity[ name ] ) return this.fail( expr.span, `${ name } takes ${ arity[ name ] } args` )
 
@@ -873,6 +873,11 @@ namespace $ {
 			switch( name ) {
 
 				case 'map': return list( result )
+
+				case 'filter': case 'any': case 'all': {
+					if( result.kind !== 'bool' ) return this.fail( expr.args[0].span, `${ ( this.types.get( expr.args[0] ) as { member: string } ).member } returns ${ show( result ) }, ${ name } needs bool` )
+					return name === 'filter' ? target : bool
+				}
 
 				case 'sort':
 					if( ![ 'int', 'float', 'text' ].includes( result.kind ) ) return this.fail( expr.args[0].span, `Can't sort by ${ show( result ) }` )

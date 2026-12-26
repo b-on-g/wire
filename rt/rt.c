@@ -784,6 +784,14 @@ wire_val wire_list_drop( const wire_type* type, wire_val list, wire_obj* owner, 
 	return wire_list_end( &builder );
 }
 
+int64_t wire_list_index( wire_val list, wire_obj* owner, const wire_member* member, wire_val key ) {
+	wire_list* own = ( wire_list* ) list.box;
+	for( int64_t i = 0; i < own->len; ++i ) {
+		if( key_match( owner, member, own->items[ i ], key ) ) return i;
+	}
+	return -1;
+}
+
 static int key_cmp( const wire_type* type, wire_val left, wire_val right ) {
 	switch( type->kind ) {
 		case WIRE_INT: return left.i < right.i ? -1 : left.i > right.i;

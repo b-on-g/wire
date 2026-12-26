@@ -207,6 +207,28 @@ namespace $ {
 			] )
 		},
 
+		'filter, any and all take method returning bool'() {
+			$mol_assert_equal( errors(
+				'object $bog_wire_check_x {',
+				'	items: list int',
+				'	odd( n: int ) { return n % 2 == 1 }',
+				'	twice( n: int ) { return n * 2 }',
+				'	named( n: text ) { return n == "" }',
+				'	ok(): list int { return items.filter( odd ) }',
+				'	ok_any(): bool { return items.any( odd ) && items.all( odd ) }',
+				'	bad_type() { return items.filter( twice ) }',
+				'	bad_key() { return items.any( named ) }',
+				'	bad_arity() { return items.all( odd, 1 ) }',
+				'	bad_use() { return items.any( odd ) + 1 }',
+				'}',
+			), [
+				'twice returns int, filter needs bool @8',
+				'named takes text, list has int @9',
+				'all takes 1 args @10',
+				"Can't apply + to bool and int @11",
+			] )
+		},
+
 		'list get takes index and gives maybe'() {
 			$mol_assert_equal( errors(
 				'object $bog_wire_check_x {',
