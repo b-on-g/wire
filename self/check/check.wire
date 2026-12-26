@@ -1,0 +1,312 @@
+type $bog_wire_self_check_kind {
+	kind: text
+	name: text
+	member: text
+	kids: list $bog_wire_self_check_kind
+}
+
+type $bog_wire_self_check_decl {
+	uri: text
+	node: $bog_wire_self_parse_node
+}
+
+type $bog_wire_self_check_seen {
+	seen: dict text bool
+	items: list text
+}
+
+object $bog_wire_self_check {
+
+	paths: list text
+
+	unit( path: text ) {
+		return $bog_wire_self_check_unit{
+			path <= path
+		}
+	}
+
+	units() {
+		return paths.map( unit )
+	}
+
+	broken( unit: $bog_wire_self_check_unit ) {
+		return unit.problem != none
+	}
+
+	parse_line( unit: $bog_wire_self_check_unit ) {
+		return "{unit.path}:{unit.problem ?? ""}"
+	}
+
+	parse_lines() {
+		return units.filter( broken ).map( parse_line )
+	}
+
+	unit_decls( unit: $bog_wire_self_check_unit ) {
+		return unit.decls
+	}
+
+	joined( acc: list $bog_wire_self_check_decl, more: list $bog_wire_self_check_decl ) {
+		return [ ... acc, ... more ]
+	}
+
+	decls() {
+		return units.map( unit_decls ).fold( joined, [] )
+	}
+
+	indexed( acc: dict text $bog_wire_self_check_decl, decl: $bog_wire_self_check_decl ) {
+		return acc.get( decl.node.value ) == none ? acc.set( decl.node.value, decl ) : acc
+	}
+
+	named() {
+		return decls.fold( indexed, [:] )
+	}
+
+	decl_of( name: text ) {
+		return named.get( name )
+	}
+
+	first( decl: $bog_wire_self_check_decl ) {
+		return named.get( decl.node.value ) == decl
+	}
+
+	duplicate( decl: $bog_wire_self_check_decl ) {
+		return first( decl ) ? none : "{decl.uri}:{decl.node.row}:{decl.node.col} {decl.node.value} is already declared"
+	}
+
+	owner( name: text ) {
+		return $bog_wire_self_check_owner{
+			program <= self
+			name <= name
+		}
+	}
+
+	owner_errors( decl: $bog_wire_self_check_decl ) {
+		return owner( decl.node.value ).errors
+	}
+
+	errors() {
+		return [ ... decls.map( duplicate ).fold( reported, [] ), ... decls.filter( first ).map( owner_errors ).fold( concat, [] ) ]
+	}
+
+	lines() {
+		return parse_lines.size > 0 ? parse_lines.join( "\n" ) : errors.fold( unique, $bog_wire_self_check_seen{ seen: [:], items: [] } ).items.join( "\n" )
+	}
+
+	unique( acc: $bog_wire_self_check_seen, item: text ) {
+		return acc.seen.get( item ) != none ? acc : $bog_wire_self_check_seen{ seen: acc.seen.set( item, true ), items: [ ... acc.items, item ] }
+	}
+
+	reported( acc: list text, problem: text? ) {
+		return problem == none ? acc : [ ... acc, problem ?? "" ]
+	}
+
+	concat( acc: list text, more: list text ) {
+		return [ ... acc, ... more ]
+	}
+
+	problems( problem: text? ): list text {
+		return problem == none ? [] : [ problem ?? "" ]
+	}
+
+	range( size: int ): list int {
+		return size == 0 ? [] : [ ... range( size - 1 ), size - 1 ]
+	}
+
+	index_of( nodes: list $bog_wire_self_parse_node, name: text, from: int ): int {
+		return nodes.at( from ).value == name ? from : index_of( nodes, name, from + 1 )
+	}
+
+	simple( kind: text ) {
+		return $bog_wire_self_check_kind{ kind, name: "", member: "", kids: [] }
+	}
+
+	list_of( item: $bog_wire_self_check_kind ) {
+		return $bog_wire_self_check_kind{ kind: "list", name: "", member: "", kids: [ item ] }
+	}
+
+	maybe( item: $bog_wire_self_check_kind ) {
+		return item.kind == "maybe" || item.kind == "none" ? item : $bog_wire_self_check_kind{ kind: "maybe", name: "", member: "", kids: [ item ] }
+	}
+
+	dict_of( key: $bog_wire_self_check_kind, item: $bog_wire_self_check_kind ) {
+		return $bog_wire_self_check_kind{ kind: "dict", name: "", member: "", kids: [ key, item ] }
+	}
+
+	refer( name: text ) {
+		return $bog_wire_self_check_kind{ kind: is_record( name ) ? "record" : "object", name, member: "", kids: [] }
+	}
+
+	is_record( name: text ) {
+		return ( decl_of( name )?.node?.kind ?? "" ) == "type"
+	}
+
+	fields_of( name: text ) {
+		return decl_of( name )?.node?.kids ?? []
+	}
+
+	show( kind: $bog_wire_self_check_kind ): text {
+		return kind.kind == "list" ? "list {show( kind.kids.at( 0 ) )}"
+			: kind.kind == "maybe" ? "{show( kind.kids.at( 0 ) )}?"
+			: kind.kind == "dict" ? "dict {show( kind.kids.at( 0 ) )} {show( kind.kids.at( 1 ) )}"
+			: kind.kind == "record" || kind.kind == "object" ? kind.name
+			: kind.kind == "method" ? "{kind.name}.{kind.member}"
+			: kind.kind
+	}
+
+}
+
+object $bog_wire_self_check_unit {
+
+	path: text
+
+	parser() {
+		return $bog_wire_self_parse{
+			source <= file( path ) ?? ""
+			row0 <= 1
+			col0 <= 1
+		}
+	}
+
+	problem() {
+		return failed( parser.module )
+	}
+
+	entry( node: $bog_wire_self_parse_node ) {
+		return $bog_wire_self_check_decl{ uri: path, node }
+	}
+
+	decls() {
+		return parser.module.kids.map( entry )
+	}
+
+}
+
+object $bog_wire_self_check_owner {
+
+	program: $bog_wire_self_check
+	name: text
+
+	decl() {
+		return program.decl_of( name ) ?? fail( "Unknown {name}" )
+	}
+
+	node() {
+		return decl.node
+	}
+
+	uri() {
+		return decl.uri
+	}
+
+	at( node: $bog_wire_self_parse_node, reason: text ) {
+		return fail( "{uri}:{node.row}:{node.col} {reason}" )
+	}
+
+	kind( node: $bog_wire_self_parse_node ): $bog_wire_self_check_kind {
+		return node.kind == "prim" ? program.simple( node.value )
+			: node.kind == "list_type" ? program.list_of( kind( node.kids.at( 0 ) ) )
+			: node.kind == "maybe" ? program.maybe( kind( node.kids.at( 0 ) ) )
+			: node.kind == "dict_type" ? program.dict_of( kind( node.kids.at( 0 ) ), kind( node.kids.at( 1 ) ) )
+			: program.decl_of( node.value ) == none ? at( node, "Unknown {node.value}" )
+			: program.refer( node.value )
+	}
+
+	kind_errors( node: $bog_wire_self_parse_node ): list text {
+		return node.kind == "list_type" || node.kind == "maybe" ? kind_errors( node.kids.at( 0 ) )
+			: node.kind == "dict_type" ? [ ... kind_errors( node.kids.at( 0 ) ), ... program.problems( failed( key_check( node.kids.at( 0 ) ) ) ), ... kind_errors( node.kids.at( 1 ) ) ]
+			: node.kind == "ref" ? program.problems( failed( kind( node ) ) )
+			: []
+	}
+
+	key_check( node: $bog_wire_self_parse_node ) {
+		return failed( kind( node ) ) != none || kind( node ).kind == "int" || kind( node ).kind == "text" ? true
+			: at( node, "Dict key must be int or text, got {program.show( kind( node ) )}" )
+	}
+
+	errors() {
+		return node.kind == "type" ? record_errors : object_errors
+	}
+
+	record_errors() {
+		return [ ... program.range( node.kids.size ).map( field_errors ).fold( program.concat, [] ), ... program.problems( failed( acyclic ) ) ]
+	}
+
+	field_errors( index: int ) {
+		return [ ... program.problems( failed( field_unique( index ) ) ), ... kind_errors( node.kids.at( index ).kids.at( 0 ) ) ]
+	}
+
+	field_unique( index: int ) {
+		return program.index_of( node.kids, node.kids.at( index ).value, 0 ) == index ? true : at( node.kids.at( index ), "Field {node.kids.at( index ).value} is already declared" )
+	}
+
+	acyclic() {
+		return inside( name, program.decls.size ) ? at( node, "{name} contains itself, put it in list, dict or ?" ) : true
+	}
+
+	inside( from: text, depth: int ): bool {
+		return depth > 0 && inside_field( from, depth, 0 )
+	}
+
+	inside_field( from: text, depth: int, index: int ): bool {
+		return index < program.fields_of( from ).size && ( field_hits( program.fields_of( from ).at( index ), depth ) || inside_field( from, depth, index + 1 ) )
+	}
+
+	field_hits( field: $bog_wire_self_parse_node, depth: int ) {
+		return field.kids.at( 0 ).kind == "ref" && program.is_record( field.kids.at( 0 ).value ) && ( field.kids.at( 0 ).value == name || inside( field.kids.at( 0 ).value, depth - 1 ) )
+	}
+
+	object_errors() {
+		return program.range( node.kids.size ).map( member_errors ).fold( program.concat, [] )
+	}
+
+	member( index: int ) {
+		return $bog_wire_self_check_member{
+			owner <= self
+			index <= index
+		}
+	}
+
+	member_errors( index: int ) {
+		return member( index ).errors
+	}
+
+}
+
+object $bog_wire_self_check_member {
+
+	owner: $bog_wire_self_check_owner
+	index: int
+
+	program() {
+		return owner.program
+	}
+
+	node() {
+		return owner.node.kids.at( index )
+	}
+
+	errors() {
+		return [ ... program.problems( failed( unique ) ), ... ( node.kind == "abstract" ? owner.kind_errors( node.kids.at( 0 ) ) : signature_errors ) ]
+	}
+
+	unique() {
+		return program.index_of( owner.node.kids, node.value, 0 ) == index ? true : owner.at( node, "{node.value} is already declared" )
+	}
+
+	params() {
+		return node.kids.at( 0 ).kids
+	}
+
+	signature_errors() {
+		return [ ... program.range( params.size ).map( param_errors ).fold( program.concat, [] ), ... ( node.kind == "action" ? [] : owner.kind_errors( node.kids.at( 1 ) ) ) ]
+	}
+
+	param_errors( at: int ) {
+		return [ ... program.problems( failed( param_unique( at ) ) ), ... owner.kind_errors( params.at( at ).kids.at( 0 ) ) ]
+	}
+
+	param_unique( at: int ) {
+		return program.index_of( params, params.at( at ).value, 0 ) == at ? true : owner.at( params.at( at ), "Param {params.at( at ).value} is already declared" )
+	}
+
+}
