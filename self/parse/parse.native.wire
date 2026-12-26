@@ -1,0 +1,15 @@
+object $bog_wire_self_parse_main {
+
+	parser( source: text ) {
+		return $bog_wire_self_parse{
+			source <= source
+			row0 <= 1
+			col0 <= 1
+		}
+	}
+
+	action main() {
+		print( parser( file( stdin( 0 ) ?? "" ) ?? "" ).lines )
+	}
+
+}
