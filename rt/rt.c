@@ -914,8 +914,6 @@ typedef struct {
 	wire_val* keys;
 	wire_val key;
 	wire_val value;
-	wire_val error;
-	const char* where;
 } wire_node;
 
 static const wire_id none = { UINT32_MAX, 0 };
@@ -1373,6 +1371,63 @@ static void map_remove( wire_obj* obj, int map, const wire_member* member, wire_
 	if( ( own->index_used - own->len ) * 4 > own->index_cap ) index_rebuild( own, member, own->index_cap );
 }
 
+typedef struct {
+	uint32_t idx;
+	wire_val error;
+	const char* where;
+} wire_fault;
+
+static struct {
+	wire_fault* items;
+	uint32_t cap;
+	uint32_t len;
+} faults;
+
+static uint32_t fault_home( uint32_t idx ) {
+	return ( idx * 2654435761u ) & ( faults.cap - 1 );
+}
+
+static wire_fault* fault_of( uint32_t idx ) {
+	for( uint32_t h = fault_home( idx ); faults.items[ h ].idx != UINT32_MAX; h = ( h + 1 ) & ( faults.cap - 1 ) ) {
+		if( faults.items[ h ].idx == idx ) return &faults.items[ h ];
+	}
+	return NULL;
+}
+
+static void fault_place( wire_fault fault ) {
+	uint32_t h = fault_home( fault.idx );
+	while( faults.items[ h ].idx != UINT32_MAX ) h = ( h + 1 ) & ( faults.cap - 1 );
+	faults.items[ h ] = fault;
+}
+
+static void fault_put( uint32_t idx, wire_val error, const char* where ) {
+	if( ( faults.len + 1 ) * 2 > faults.cap ) {
+		wire_fault* old = faults.items;
+		uint32_t cap = faults.cap;
+		faults.cap = cap ? cap * 2 : 16;
+		faults.items = grow( NULL, sizeof( wire_fault ) * faults.cap );
+		for( uint32_t i = 0; i < faults.cap; ++i ) faults.items[ i ].idx = UINT32_MAX;
+		for( uint32_t i = 0; i < cap; ++i ) if( old[ i ].idx != UINT32_MAX ) fault_place( old[ i ] );
+		free( old );
+	}
+	fault_place( ( wire_fault ){ idx, error, where } );
+	faults.len += 1;
+}
+
+static void fault_drop( uint32_t idx ) {
+	wire_fault* fault = fault_of( idx );
+	wire_release( &text_type, fault->error );
+	uint32_t mask = faults.cap - 1;
+	uint32_t hole = ( uint32_t ) ( fault - faults.items );
+	faults.items[ hole ].idx = UINT32_MAX;
+	faults.len -= 1;
+	for( uint32_t h = ( hole + 1 ) & mask; faults.items[ h ].idx != UINT32_MAX; h = ( h + 1 ) & mask ) {
+		wire_fault moved = faults.items[ h ];
+		faults.items[ h ].idx = UINT32_MAX;
+		fault_place( moved );
+	}
+}
+
 static void destroy( wire_id id ) {
 	wire_node* node = get( id );
 	if( !node ) return;
@@ -1393,7 +1448,6 @@ static void destroy( wire_id id ) {
 	bool has_value = node->has_value;
 	wire_val value = node->value;
 	bool failed = node->failed;
-	wire_val error = node->error;
 
 	if( rt.free_len == rt.free_cap ) {
 		rt.free_cap = rt.free_cap * 2 + 64;
@@ -1431,7 +1485,7 @@ static void destroy( wire_id id ) {
 
 	if( kind == NODE_ATOM ) {
 		if( has_value ) wire_release( member->type, value );
-		if( failed ) wire_release( &text_type, error );
+		if( failed ) fault_drop( id.idx );
 		if( keys ) {
 			map_remove( obj, map, member, id, keys );
 			for( int i = 0; i < member->keys; ++i ) wire_release( member->key_types[ i ], keys[ i ] );
@@ -1476,7 +1530,7 @@ static void evict( wire_id id ) {
 	node->waiting = false;
 	if( node->has_value ) wire_release( node->member->type, node->value );
 	node->has_value = false;
-	if( node->failed ) wire_release( &text_type, node->error );
+	if( node->failed ) fault_drop( id.idx );
 	node->failed = false;
 }
 
@@ -1593,13 +1647,16 @@ static void calc( wire_id id, const wire_val* next ) {
 		}
 		node->waiting = false;
 		wire_val reason = fault_take();
-		bool changed = !node->failed || !wire_eq( &text_type, node->error, reason );
-		if( node->failed ) wire_release( &text_type, node->error );
+		wire_fault* old = node->failed ? fault_of( id.idx ) : NULL;
+		bool changed = !old || !wire_eq( &text_type, old->error, reason );
 		if( node->has_value ) wire_release( member->type, node->value );
 		node->has_value = false;
 		node->failed = true;
-		node->error = reason;
-		node->where = rt.fault_where;
+		if( old ) {
+			wire_release( &text_type, old->error );
+			old->error = reason;
+			old->where = rt.fault_where;
+		} else fault_put( id.idx, reason, rt.fault_where );
 		release_kids( id, NULL );
 		if( changed ) {
 			node = node_of( id );
@@ -1625,7 +1682,7 @@ static void calc( wire_id id, const wire_val* next ) {
 	node->state = FRESH;
 	node->waiting = false;
 	if( node->failed ) {
-		wire_release( &text_type, node->error );
+		fault_drop( id.idx );
 		node->failed = false;
 	}
 
@@ -1761,7 +1818,10 @@ wire_val wire_read( wire_obj* obj, const wire_member* member, const wire_val* ke
 
 	wire_node* node = node_of( id );
 	if( node->waiting ) wire_wait();
-	if( node->failed ) wire_fail( node->error, node->where );
+	if( node->failed ) {
+		wire_fault* fault = fault_of( id.idx );
+		wire_fail( fault->error, fault->where );
+	}
 
 	wire_retain( member->type, node->value );
 	return wire_keep( member->type, node->value );
