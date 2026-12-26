@@ -70,12 +70,6 @@ namespace $ {
 		$mol_assert_equal( compare( name, files ).length > 0, true )
 	}
 
-	const pending = new Set([
-		'recursive inference needs declared type',
-		'fold takes pure method with accumulator and item',
-		'pure method may call pure methods of its owner',
-	])
-
 	$mol_test({
 
 		'native checker is built'() {
@@ -93,7 +87,7 @@ namespace $ {
 		},
 
 		'cases of ts checker match'() {
-			const names = Object.keys( $bog_wire_check_cases ).filter( name => !pending.has( name ) )
+			const names = Object.keys( $bog_wire_check_cases )
 			$mol_assert_equal( names.length > 20, true )
 			names.forEach( ( name, index ) => compare( `case${ index }`, [ $bog_wire_check_cases[ name ] ] ) )
 		},
@@ -223,6 +217,26 @@ namespace $ {
 				'	h() { return [ [ 1 ], [] ] }',
 				'	i(): list int? { return [ 1, none ] }',
 				'	j() { return "{1}{true}{1.5}{"x"}{none}" }',
+				'}',
+			] )
+			sample( 'cycles', [
+				'object $bog_wire_check_x {',
+				'	a() { return b + 1 }',
+				'	b() { return a }',
+				'	d(): int { return e }',
+				'	e() { return d }',
+				'	f() { return g.size }',
+				'	g() { return h }',
+				'	h() { return [ f ] }',
+				'	i() { return i }',
+				'}',
+				'object $bog_wire_check_y {',
+				'	other: $bog_wire_check_z',
+				'	p() { return other.q }',
+				'}',
+				'object $bog_wire_check_z {',
+				'	owner: $bog_wire_check_y',
+				'	q() { return owner.p }',
 				'}',
 			] )
 			sample( 'declared', [
