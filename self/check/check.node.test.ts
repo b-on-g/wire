@@ -55,16 +55,26 @@ namespace $ {
 		return run.stdout.replace( /\n$/, '' ).split( '\n' ).filter( Boolean )
 	}
 
-	function sample( name: string, ... files: string[][] ) {
+	function compare( name: string, files: string[][] ) {
 		const paths = files.map( ( lines, index ) => {
 			const path = `${ root }/-/${ name }_${ index }.wire`
 			$node.fs.writeFileSync( path, lines.join( '\n' ) )
 			return path
 		} )
 		const errors = expected( paths )
-		$mol_assert_equal( errors.length > 0, true )
 		$mol_assert_equal( actual( paths ), errors )
+		return errors
 	}
+
+	function sample( name: string, ... files: string[][] ) {
+		$mol_assert_equal( compare( name, files ).length > 0, true )
+	}
+
+	const pending = new Set([
+		'recursive inference needs declared type',
+		'fold takes pure method with accumulator and item',
+		'pure method may call pure methods of its owner',
+	])
 
 	$mol_test({
 
@@ -80,6 +90,12 @@ namespace $ {
 				$mol_assert_equal( expected( paths ), [] )
 				$mol_assert_equal( actual( paths ), [] )
 			}
+		},
+
+		'cases of ts checker match'() {
+			const names = Object.keys( $bog_wire_check_cases ).filter( name => !pending.has( name ) )
+			$mol_assert_equal( names.length > 20, true )
+			names.forEach( ( name, index ) => compare( `case${ index }`, [ $bog_wire_check_cases[ name ] ] ) )
 		},
 
 		'declaration errors match ts checker'() {
