@@ -166,6 +166,19 @@ namespace $ {
 				names.add( field.name )
 				this.type( field.type )
 			}
+			if( this.inside( decl, decl, new Set ) ) this.fail( decl.span, `${ decl.name } contains itself, put it in list, dict or ?` )
+		}
+
+		inside( target: Shape, decl: Shape, seen: Set< Shape > ): boolean {
+			if( seen.has( decl ) ) return false
+			seen.add( decl )
+			for( const field of decl.fields ) {
+				if( field.type.kind !== 'ref' ) continue
+				const next = this.decls.get( field.type.name )
+				if( next?.kind !== 'record' ) continue
+				if( next === target || this.inside( target, next, seen ) ) return true
+			}
+			return false
 		}
 
 		object( decl: Owner ) {

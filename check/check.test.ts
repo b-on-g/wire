@@ -271,6 +271,23 @@ namespace $ {
 			] )
 		},
 
+		'record may contain itself only through list, dict or maybe'() {
+			$mol_assert_equal( errors(
+				'type $bog_wire_check_node {',
+				'	kids: list $bog_wire_check_node',
+				'	next: $bog_wire_check_node?',
+				'	named: dict text $bog_wire_check_node',
+				'}',
+				'type $bog_wire_check_loop { self: $bog_wire_check_loop }',
+				'type $bog_wire_check_a { b: $bog_wire_check_b }',
+				'type $bog_wire_check_b { a: $bog_wire_check_a, kids: list $bog_wire_check_b }',
+			), [
+				'$bog_wire_check_loop contains itself, put it in list, dict or ? @6',
+				'$bog_wire_check_a contains itself, put it in list, dict or ? @7',
+				'$bog_wire_check_b contains itself, put it in list, dict or ? @8',
+			] )
+		},
+
 		'keyed call arity'() {
 			$mol_assert_equal( errors(
 				... store,
