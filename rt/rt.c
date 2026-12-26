@@ -867,24 +867,25 @@ typedef struct {
 
 typedef struct {
 	uint32_t gen;
+	int32_t map;
+	int32_t kids_gone;
+	uint8_t kind;
+	uint8_t state;
 	bool alive;
-	wire_node_kind kind;
-	wire_state state;
 	bool busy;
 	bool solid;
 	bool root;
 	bool waiting;
 	bool has_owner;
+	bool has_value;
 	wire_id owner;
 	wire_ids kids;
-	int kids_gone;
 	wire_ids pubs;
 	wire_ids subs;
 	wire_obj* obj;
 	const wire_member* member;
 	wire_val* keys;
-	int map;
-	bool has_value;
+	wire_val key;
 	wire_val value;
 } wire_node;
 
@@ -1405,7 +1406,7 @@ static void destroy( wire_id id ) {
 		if( keys ) {
 			map_remove( obj, map, member, id, keys );
 			for( int i = 0; i < member->keys; ++i ) wire_release( member->key_types[ i ], keys[ i ] );
-			free( keys );
+			if( member->keys > 1 ) free( keys );
 		}
 	} else {
 		obj->dead = true;
@@ -1625,12 +1626,12 @@ wire_val wire_read( wire_obj* obj, const wire_member* member, const wire_val* ke
 		if( found >= 0 ) id = map->items[ found ].atom;
 		if( !get( id ) ) {
 			id = alloc( NODE_ATOM, &owner, false );
-			wire_val* copy = grow( NULL, sizeof( wire_val ) * member->keys );
+			wire_node* node = node_of( id );
+			wire_val* copy = member->keys == 1 ? &node->key : grow( NULL, sizeof( wire_val ) * member->keys );
 			for( int i = 0; i < member->keys; ++i ) {
 				copy[ i ] = keys[ i ];
 				wire_retain( member->key_types[ i ], copy[ i ] );
 			}
-			wire_node* node = node_of( id );
 			node->obj = obj;
 			node->member = member;
 			node->keys = copy;
