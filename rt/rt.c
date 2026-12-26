@@ -283,8 +283,56 @@ static wire_val text_raw( const char* bytes, int64_t len ) {
 	return ( wire_val ){ .box = &text->head };
 }
 
-wire_val wire_text_lit( const char* bytes, int64_t len ) {
+static wire_val text_temp( const char* bytes, int64_t len ) {
 	return wire_keep( &text_type, text_raw( bytes, len ) );
+}
+
+static struct {
+	const char** keys;
+	wire_val* texts;
+	uint32_t cap;
+	uint32_t len;
+} lits;
+
+static uint32_t lit_slot( const char* bytes ) {
+	uint64_t h = ( uint64_t ) ( uintptr_t ) bytes * 0x9e3779b97f4a7c15ull;
+	return ( uint32_t ) ( h >> 32 ) & ( lits.cap - 1 );
+}
+
+wire_val wire_text_lit( const char* bytes, int64_t len ) {
+	if( lits.cap ) {
+		for( uint32_t i = lit_slot( bytes ); lits.keys[ i ]; i = ( i + 1 ) & ( lits.cap - 1 ) ) {
+			if( lits.keys[ i ] == bytes && ( ( wire_text* ) lits.texts[ i ].box )->len == len ) return lits.texts[ i ];
+		}
+	}
+
+	if( ( lits.len + 1 ) * 2 > lits.cap ) {
+		const char** keys = lits.keys;
+		wire_val* texts = lits.texts;
+		uint32_t cap = lits.cap;
+		lits.cap = cap ? cap * 2 : 64;
+		lits.keys = calloc( lits.cap, sizeof( char* ) );
+		lits.texts = grow( NULL, sizeof( wire_val ) * lits.cap );
+		if( !lits.keys ) fail( "out of memory" );
+		for( uint32_t j = 0; j < cap; ++j ) {
+			if( !keys[ j ] ) continue;
+			uint32_t i = lit_slot( keys[ j ] );
+			while( lits.keys[ i ] ) i = ( i + 1 ) & ( lits.cap - 1 );
+			lits.keys[ i ] = keys[ j ];
+			lits.texts[ i ] = texts[ j ];
+		}
+		free( keys );
+		free( texts );
+	}
+
+	wire_val text = text_raw( bytes, len );
+	wire_live -= 1;
+	uint32_t i = lit_slot( bytes );
+	while( lits.keys[ i ] ) i = ( i + 1 ) & ( lits.cap - 1 );
+	lits.keys[ i ] = bytes;
+	lits.texts[ i ] = text;
+	lits.len += 1;
+	return text;
 }
 
 wire_val wire_text_cat( wire_val left, wire_val right ) {
@@ -399,7 +447,7 @@ wire_val wire_text_trim( wire_val text ) {
 	int64_t to = own->len;
 	while( from < to && blank( own->bytes[ from ] ) ) from += 1;
 	while( to > from && blank( own->bytes[ to - 1 ] ) ) to -= 1;
-	return wire_text_lit( own->bytes + from, to - from );
+	return text_temp( own->bytes + from, to - from );
 }
 
 wire_val wire_text_slice( wire_val text, int64_t from, int64_t to ) {
@@ -410,7 +458,7 @@ wire_val wire_text_slice( wire_val text, int64_t from, int64_t to ) {
 	if( to < from ) to = from;
 	int64_t begin = byte_at( own, from );
 	int64_t end = byte_at( own, to );
-	return wire_text_lit( own->bytes + begin, end - begin );
+	return text_temp( own->bytes + begin, end - begin );
 }
 
 static int64_t search( wire_text* text, wire_text* part, int64_t from ) {
@@ -436,7 +484,7 @@ wire_val wire_text_chars( const wire_type* type, wire_val text ) {
 	while( index < own->len ) {
 		int64_t end = index + 1;
 		while( end < own->len && tail_byte( own->bytes[ end ] ) ) end += 1;
-		wire_list_add( &builder, wire_text_lit( own->bytes + index, end - index ) );
+		wire_list_add( &builder, text_temp( own->bytes + index, end - index ) );
 		index = end;
 	}
 	return wire_list_end( &builder );
@@ -453,7 +501,7 @@ wire_val wire_text_split( const wire_type* type, wire_val text, wire_val separat
 	while( true ) {
 		int64_t found = search( own, sep, from );
 		int64_t end = found < 0 ? own->len : found;
-		wire_list_add( &builder, wire_text_lit( own->bytes + from, end - from ) );
+		wire_list_add( &builder, text_temp( own->bytes + from, end - from ) );
 		if( found < 0 ) break;
 		from = found + sep->len;
 	}
@@ -512,7 +560,7 @@ void wire_buf_text( wire_buf* buf, wire_val text ) {
 }
 
 wire_val wire_buf_done( wire_buf* buf ) {
-	wire_val text = wire_text_lit( buf->data ? buf->data : "", buf->len );
+	wire_val text = text_temp( buf->data ? buf->data : "", buf->len );
 	free( buf->data );
 	*buf = ( wire_buf ){ 0 };
 	return text;
@@ -1818,7 +1866,7 @@ static void net_read( const wire_val* keys, int field, wire_val* out ) {
 		wire_req* req = &net.reqs[ index ];
 		const char* bytes = field == 0 ? req->method : field == 1 ? req->path : req->body;
 		size_t len = field == 2 ? req->body_len : strlen( bytes );
-		*out = wire_some_new( &maybe_text_type, wire_text_lit( bytes, len ) );
+		*out = wire_some_new( &maybe_text_type, text_temp( bytes, len ) );
 		return;
 	}
 
@@ -2255,7 +2303,7 @@ wire_val wire_file( wire_val path ) {
 	while( ( got = fread( chunk, 1, sizeof chunk, file ) ) > 0 ) wire_buf_lit( &buf, chunk, got );
 	fclose( file );
 
-	wire_val text = wire_text_lit( buf.data ? buf.data : "", buf.len );
+	wire_val text = text_temp( buf.data ? buf.data : "", buf.len );
 	free( buf.data );
 	return wire_some_new( &maybe_text_type, text );
 }
