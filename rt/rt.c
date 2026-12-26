@@ -170,6 +170,10 @@ void wire_release( const wire_type* type, wire_val value ) {
 			break;
 		}
 
+		case WIRE_TEXT:
+			free( ( ( wire_text* ) value.box )->marks );
+			break;
+
 		case WIRE_DICT:
 			wire_hamt_release( own, ( ( wire_dict* ) value.box )->root );
 			break;
@@ -316,10 +320,36 @@ static bool text_ascii( wire_text* text ) {
 	return text->ascii == 1;
 }
 
+enum { MARK_STEP = 64, MARK_FROM = 256 };
+
+static int64_t* text_marks( wire_text* text ) {
+	if( text->marks ) return text->marks;
+	int64_t cap = text->len / MARK_STEP + 2;
+	int64_t* marks = grow( NULL, sizeof( int64_t ) * ( cap + 1 ) );
+	int64_t count = 0;
+	int64_t seen = 0;
+	for( int64_t i = 0; i < text->len; ++i ) {
+		if( tail_byte( text->bytes[ i ] ) ) continue;
+		if( seen % MARK_STEP == 0 ) marks[ 1 + count++ ] = i;
+		seen += 1;
+	}
+	marks[ 0 ] = count;
+	return text->marks = marks;
+}
+
 static int64_t byte_at( wire_text* text, int64_t point ) {
 	if( text_ascii( text ) ) return point < text->len ? point : text->len;
 	int64_t index = 0;
 	int64_t seen = 0;
+	if( text->len >= MARK_FROM ) {
+		int64_t* marks = text_marks( text );
+		int64_t mark = point / MARK_STEP;
+		if( mark >= marks[ 0 ] ) mark = marks[ 0 ] - 1;
+		if( mark > 0 ) {
+			index = marks[ 1 + mark ];
+			seen = mark * MARK_STEP;
+		}
+	}
 	while( index < text->len ) {
 		if( !tail_byte( text->bytes[ index ] ) ) {
 			if( seen == point ) return index;
@@ -332,8 +362,23 @@ static int64_t byte_at( wire_text* text, int64_t point ) {
 
 static int64_t point_at( wire_text* text, int64_t byte ) {
 	if( text_ascii( text ) ) return byte;
+	int64_t from = 0;
 	int64_t count = 0;
-	for( int64_t i = 0; i < byte; ++i ) if( !tail_byte( text->bytes[ i ] ) ) count += 1;
+	if( text->len >= MARK_FROM ) {
+		int64_t* marks = text_marks( text );
+		int64_t low = 0;
+		int64_t high = marks[ 0 ] - 1;
+		while( low < high ) {
+			int64_t middle = ( low + high + 1 ) / 2;
+			if( marks[ 1 + middle ] <= byte ) low = middle;
+			else high = middle - 1;
+		}
+		if( low > 0 && marks[ 1 + low ] <= byte ) {
+			from = marks[ 1 + low ];
+			count = low * MARK_STEP;
+		}
+	}
+	for( int64_t i = from; i < byte; ++i ) if( !tail_byte( text->bytes[ i ] ) ) count += 1;
 	return count;
 }
 

@@ -47,6 +47,7 @@ typedef struct {
 	int64_t len;
 	uint64_t hash;
 	int ascii;
+	int64_t* marks;
 	char bytes[];
 } wire_text;
 
