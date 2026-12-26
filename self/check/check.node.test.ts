@@ -92,6 +92,17 @@ namespace $ {
 			names.forEach( ( name, index ) => compare( `case${ index }`, [ $bog_wire_check_cases[ name ] ] ) )
 		},
 
+		'field names are not reads of own members in fold step'() {
+			$mol_assert_equal( compare( 'purity', [ [
+				'type $bog_wire_check_r { value: int }',
+				'object $bog_wire_check_x {',
+				'	value() { return 1 }',
+				'	step( acc: int, r: $bog_wire_check_r ) { return acc + r.value }',
+				'	total( rs: list $bog_wire_check_r ) { return rs.fold( step, 0 ) }',
+				'}',
+			] ] ), [] )
+		},
+
 		'declaration errors match ts checker'() {
 			sample( 'records', [
 				'type $bog_wire_check_node {',

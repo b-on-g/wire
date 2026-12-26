@@ -714,7 +714,8 @@ object $bog_wire_self_check_member {
 			: expr.kind == "int" || expr.kind == "float" || expr.kind == "bool" || expr.kind == "none" || expr.kind == "name" || expr.kind == "chunk" || expr.kind == "empty" ? true
 			: expr.kind == "make" ? program.is_record( expr.value ) && expr.kids.all( entry_local )
 			: expr.kind == "call" ? ( expr.kids.at( 0 ).kind == "field" ? local( expr.kids.at( 0 ).kids.at( 0 ) ) : local( expr.kids.at( 0 ) ) ) && args_local( expr, 0 )
-			: expr.kind == "text" || expr.kind == "list" || expr.kind == "dict" || expr.kind == "pair" || expr.kind == "spread" || expr.kind == "field" || expr.kind == "unary" || expr.kind == "binary" || expr.kind == "cond" ? expr.kids.all( local )
+			: expr.kind == "field" ? local( expr.kids.at( 0 ) )
+			: expr.kind == "text" || expr.kind == "list" || expr.kind == "dict" || expr.kind == "pair" || expr.kind == "spread" || expr.kind == "unary" || expr.kind == "binary" || expr.kind == "cond" ? expr.kids.all( local )
 			: false
 	}
 
@@ -729,6 +730,7 @@ object $bog_wire_self_check_member {
 	callees( expr: $bog_wire_self_parse_node ): list int {
 		return own_read( expr ) ? [ owner.slot( expr.kids.at( 0 ).value ), ... args_callees( expr, 0 ) ]
 			: method_name( expr ) ? [ owner.slot( expr.value ) ]
+			: expr.kind == "field" ? callees( expr.kids.at( 0 ) )
 			: expr.kids.map( callees ).fold( program.joined_ints, [] )
 	}
 
