@@ -1,0 +1,1254 @@
+type $bog_wire_self_emit_state {
+	temps: int
+	places: int
+	sites: int
+	capture: bool
+}
+
+type $bog_wire_self_emit_part {
+	lines: list text
+	out: text
+	outs: list text
+	temps: int
+	places: int
+	sites: int
+	capture: bool
+	kinds: list $bog_wire_self_check_kind
+	protos: list text
+	descs: list text
+	bodies: list text
+}
+
+type $bog_wire_self_emit_lit {
+	c: text
+	bytes: int
+	escape: bool
+}
+
+type $bog_wire_self_emit_types {
+	names: dict text int
+	defs: list text
+	fields: dict text list $bog_wire_self_check_kind
+}
+
+type $bog_wire_self_emit_slot {
+	owner: text
+	index: int
+}
+
+type $bog_wire_self_emit_shape {
+	name: text
+	kinds: list $bog_wire_self_check_kind
+}
+
+object $bog_wire_self_emit {
+
+	paths: list text
+	mode: text
+	pack: text
+
+	check() {
+		return $bog_wire_self_check{
+			paths <= paths
+		}
+	}
+
+	code() {
+		return $bog_wire_self_emit_code()
+	}
+
+	owner( name: text ) {
+		return $bog_wire_self_emit_owner{
+			program <= self
+			name <= name
+		}
+	}
+
+	object_decl( decl: $bog_wire_self_check_decl ) {
+		return decl.node.kind == "object"
+	}
+
+	first_object( decl: $bog_wire_self_check_decl ) {
+		return decl.node.kind == "object" && check.first( decl )
+	}
+
+	first_record( decl: $bog_wire_self_check_decl ) {
+		return decl.node.kind == "type" && check.first( decl )
+	}
+
+	decl_name( decl: $bog_wire_self_check_decl ) {
+		return decl.node.value
+	}
+
+	objects() {
+		return check.decls.filter( first_object ).map( decl_name )
+	}
+
+	owner_slots( name: text ) {
+		return owner( name ).slots
+	}
+
+	joined_slots( acc: list $bog_wire_self_emit_slot, more: list $bog_wire_self_emit_slot ) {
+		return [ ... acc, ... more ]
+	}
+
+	slots() {
+		return objects.map( owner_slots ).fold( joined_slots, [] )
+	}
+
+	member_of( slot: $bog_wire_self_emit_slot ) {
+		return owner( slot.owner ).member( slot.index )
+	}
+
+	stored( slot: $bog_wire_self_emit_slot ) {
+		return member_of( slot ).node.kind != "action"
+	}
+
+	descriptor( slot: $bog_wire_self_emit_slot ) {
+		return member_of( slot ).descriptor
+	}
+
+	zero() {
+		return $bog_wire_self_emit_state{ temps: 0, places: 0, sites: 0, capture: false }
+	}
+
+	body( at: int ): $bog_wire_self_emit_part {
+		return member_of( slots.at( at ) ).body( at == 0 ? zero : code.state( body( at - 1 ) ) )
+	}
+
+	parts() {
+		return [ ... slots.filter( stored ).map( descriptor ), ... check.range( slots.size ).map( body ) ]
+	}
+
+	shape( decl: $bog_wire_self_check_decl ) {
+		return $bog_wire_self_emit_shape{ name: decl.node.value, kinds: owner( decl.node.value ).field_kinds }
+	}
+
+	shapes() {
+		return check.decls.filter( first_record ).map( shape ).fold( code.shaped, [:] )
+	}
+
+	types() {
+		return parts.map( code.kinds_of ).fold( code.joined_kinds, [] ).fold( code.register, code.types( shapes ) )
+	}
+
+	type_decl( at: int ) {
+		return "static const wire_type T{at};"
+	}
+
+	class_row( name: text ) {
+		return owner( name ).class_row
+	}
+
+	test_unit( unit: $bog_wire_self_check_unit ) {
+		return code.ends( unit.path, ".test.wire" )
+	}
+
+	native_unit( unit: $bog_wire_self_check_unit ) {
+		return code.ends( unit.path, ".native.wire" ) && ( pack == "" || unit.path == "{pack}/{unit.path.split( "/" ).at( -1 )}" )
+	}
+
+	decl_tests( decl: $bog_wire_self_check_decl ) {
+		return owner( decl.node.value ).tests
+	}
+
+	decl_mains( decl: $bog_wire_self_check_decl ) {
+		return owner( decl.node.value ).mains
+	}
+
+	unit_tests( unit: $bog_wire_self_check_unit ) {
+		return unit.decls.filter( object_decl ).map( decl_tests ).fold( code.glued, [] )
+	}
+
+	unit_mains( unit: $bog_wire_self_check_unit ) {
+		return unit.decls.filter( object_decl ).map( decl_mains ).fold( code.glued, [] )
+	}
+
+	tests() {
+		return check.units.filter( test_unit ).map( unit_tests ).fold( code.glued, [] )
+	}
+
+	mains() {
+		return check.units.filter( native_unit ).map( unit_mains ).fold( code.glued, [] )
+	}
+
+	main_rows() {
+		return mode == "test" && tests.size > 0 ? [ "int main( void ) \{", "\tint failed = 0;", ... tests, "\treturn failed ? 1 : 0;", "\}" ]
+			: mode == "native" && mains.size > 1 ? fail( "wire: more than one action main in .native.wire" )
+			: mode == "native" && mains.size == 1 ? [ "int main( void ) \{", mains.at( 0 ), "\}" ]
+			: []
+	}
+
+	listing() {
+		return [
+			"#include \"rt.h\"",
+			"#include <math.h>",
+			"",
+			... check.range( types.names.size ).map( type_decl ),
+			... types.defs,
+			"",
+			... objects.map( class_row ),
+			"",
+			... parts.map( code.protos_of ).fold( code.glued, [] ),
+			"",
+			... parts.map( code.descs_of ).fold( code.glued, [] ),
+			"",
+			... parts.map( code.bodies_of ).fold( code.glued, [] ).map( code.spaced ).fold( code.glued, [] ),
+			... main_rows,
+			"",
+		].join( "\n" )
+	}
+
+	resolved( pieces: list text ) {
+		return pieces.at( 0 ) == "" ? pieces.at( 1 ) : "&T{types.names.get( pieces.at( 0 ) ) ?? -1}{pieces.at( 1 )}"
+	}
+
+	resolve( piece: text ) {
+		return resolved( piece.split( "»" ) )
+	}
+
+	program() {
+		return "»{listing}".split( "«" ).map( resolve ).join( "" )
+	}
+
+	text() {
+		return check.lines == "" ? program : check.lines
+	}
+
+}
+
+object $bog_wire_self_emit_owner {
+
+	program: $bog_wire_self_emit
+	name: text
+
+	check() {
+		return program.check.owner( name )
+	}
+
+	node() {
+		return check.node
+	}
+
+	c() {
+		return name.slice( 1, name.size )
+	}
+
+	member( index: int ) {
+		return $bog_wire_self_emit_member{
+			owner <= self
+			index <= index
+		}
+	}
+
+	slot_at( index: int ) {
+		return $bog_wire_self_emit_slot{ owner: name, index }
+	}
+
+	slots() {
+		return program.check.range( node.kids.size ).map( slot_at )
+	}
+
+	keyed( at: int ) {
+		return node.kids.at( at ).kind != "action" && check.member( at ).key_count > 0
+	}
+
+	single( at: int ) {
+		return node.kids.at( at ).kind != "action" && check.member( at ).key_count == 0
+	}
+
+	bound( at: int ) {
+		return node.kids.at( at ).kind == "abstract"
+	}
+
+	before( at: int ) {
+		return program.check.range( at )
+	}
+
+	slot( at: int ) {
+		return keyed( at ) ? before( at ).filter( keyed ).size : before( at ).filter( single ).size
+	}
+
+	bind( at: int ) {
+		return before( at ).filter( bound ).size
+	}
+
+	class_row() {
+		return "static const wire_class C_{c} = \{ {program.code.cstr( name )}, {before( node.kids.size ).filter( single ).size}, {before( node.kids.size ).filter( keyed ).size}, {before( node.kids.size ).filter( bound ).size} \};"
+	}
+
+	field_kind( field: $bog_wire_self_parse_node ) {
+		return check.kind( field.kids.at( 0 ) )
+	}
+
+	field_kinds() {
+		return node.kids.map( field_kind )
+	}
+
+	test_at( at: int ) {
+		return node.kids.at( at ).kind == "action" && node.kids.at( at ).kids.at( 0 ).kids.size == 0
+	}
+
+	main_at( at: int ) {
+		return test_at( at ) && node.kids.at( at ).value == "main"
+	}
+
+	test_row( at: int ) {
+		return "\tfailed += wire_test( {program.code.cstr( "{name}.{node.kids.at( at ).value}" )}, &C_{c}, A_{c}__{node.kids.at( at ).value} );"
+	}
+
+	main_row( at: int ) {
+		return "\treturn wire_main( &C_{c}, A_{c}__main );"
+	}
+
+	tests() {
+		return before( node.kids.size ).filter( test_at ).map( test_row )
+	}
+
+	mains() {
+		return before( node.kids.size ).filter( main_at ).map( main_row )
+	}
+
+}
+
+object $bog_wire_self_emit_member {
+
+	owner: $bog_wire_self_emit_owner
+	index: int
+
+	program() {
+		return owner.program
+	}
+
+	code() {
+		return owner.program.code
+	}
+
+	check() {
+		return owner.check.member( index )
+	}
+
+	node() {
+		return check.node
+	}
+
+	full() {
+		return "{owner.c}__{node.value}"
+	}
+
+	of( expr: $bog_wire_self_parse_node ) {
+		return check.type( expr )
+	}
+
+	via( kind: $bog_wire_self_check_kind ) {
+		return kind.kind == "maybe" ? kind.kids.at( 0 ) : kind
+	}
+
+	void() {
+		return program.check.simple( "void" )
+	}
+
+	arg( expr: $bog_wire_self_parse_node, at: int ) {
+		return expr.kids.at( at + 1 )
+	}
+
+	arity( expr: $bog_wire_self_parse_node ) {
+		return expr.kids.size - 1
+	}
+
+	op( expr: $bog_wire_self_parse_node ) {
+		return expr.kids.at( 0 ).kids.at( 1 ).value
+	}
+
+	where( node: $bog_wire_self_parse_node ) {
+		return code.cstr( "{owner.check.uri}:{node.row}:{node.col}" )
+	}
+
+	member_ref( name: text, member: text ) {
+		return program.check.owner( name ).member( program.check.owner( name ).slot( member ) )
+	}
+
+	keys() {
+		return check.params.filter( program.check.keyed )
+	}
+
+	param_kind( param: $bog_wire_self_parse_node ) {
+		return owner.check.kind( param.kids.at( 0 ) )
+	}
+
+	key_kinds() {
+		return keys.map( param_kind )
+	}
+
+	key_rows() {
+		return keys.size == 0 ? [] : [ "static const wire_type* const K_{full}[] = \{ {key_kinds.map( code.ty ).join( ", " )} \};" ]
+	}
+
+	descriptor() {
+		return code.part( [], "", [], 0, 0, 0, false, [ check.value, ... key_kinds ], [ "static void F_{full}( wire_obj* self, const wire_val* keys, const wire_val* next, wire_val* out );" ], [
+			... key_rows,
+			"static const wire_member M_{full} = \{ {code.cstr( node.value )}, {code.ty( check.value )}, {node.kind == "solid"}, {keys.size}, {keys.size == 0 ? "NULL" : "K_{full}"}, F_{full}, {owner.slot( index )}, {check.pure} \};",
+		], [] )
+	}
+
+	body( st: $bog_wire_self_emit_state ): $bog_wire_self_emit_part {
+		return node.kind == "action"
+			? code.closed( statements( node.kids.at( 1 ), 0, st ), [ "static void A_{full}( wire_obj* self, const wire_val* args ) \{", "\t( void ) self; ( void ) args;" ], [ "static void A_{full}( wire_obj* self, const wire_val* args );" ] )
+			: code.closed( computed( st ), [ "static void F_{full}( wire_obj* self, const wire_val* keys, const wire_val* next, wire_val* out ) \{", "\t( void ) self; ( void ) keys; ( void ) next;" ], [] )
+	}
+
+	computed( st: $bog_wire_self_emit_state ): $bog_wire_self_emit_part {
+		return node.kind == "abstract" ? code.line( code.start( st ), "self->binds[ {owner.bind( index )} ]( self, out );" )
+			: code.call_row( code.seq( opening( st ), value( check.body, check.value, code.state( opening( st ) ) ) ), "*out = ", ";" )
+	}
+
+	last() {
+		return check.params.size - 1
+	}
+
+	opening( st: $bog_wire_self_emit_state ) {
+		return !check.writable ? code.start( st )
+			: check.param_type( last ).kind == "maybe" ? code.rows( code.start( st ), [ "wire_val p_next = \{ .box = NULL \};", "if( next ) p_next = *next;" ] )
+			: code.typed( code.rows( code.start( st ), [ "wire_val p_next = \{ .box = NULL \};", "if( next ) p_next = wire_some_new( {code.ty( check.param_kind( last ) )}, *next );" ] ), check.param_kind( last ) )
+	}
+
+	param_c( name: text, capture: bool ) {
+		return capture ? "cap[ {check.param_slot( name )} ]"
+			: node.kind == "action" ? "args[ {check.param_slot( name )} ]"
+			: check.params.at( check.param_slot( name ) ).kind == "next" ? "p_next"
+			: "keys[ {check.param_slot( name )} ]"
+	}
+
+	statements( block: $bog_wire_self_parse_node, at: int, st: $bog_wire_self_emit_state ): $bog_wire_self_emit_part {
+		return at >= block.kids.size ? code.start( st )
+			: code.seq( statement( block.kids.at( at ), st ), statements( block, at + 1, code.state( statement( block.kids.at( at ), st ) ) ) )
+	}
+
+	statement( stmt: $bog_wire_self_parse_node, st: $bog_wire_self_emit_state ): $bog_wire_self_emit_part {
+		return stmt.kind == "if" ? branch( stmt, ex( stmt.kids.at( 0 ), st ) ) : ex( stmt, st )
+	}
+
+	branch( stmt: $bog_wire_self_parse_node, test: $bog_wire_self_emit_part ): $bog_wire_self_emit_part {
+		return branched( stmt, code.line( test, "if( {test.out}.b ) \{" ) )
+	}
+
+	branched( stmt: $bog_wire_self_parse_node, head: $bog_wire_self_emit_part ): $bog_wire_self_emit_part {
+		return stmt.kids.at( 2 ).kids.size == 0 ? code.line( code.seq( head, code.tabbed( statements( stmt.kids.at( 1 ), 0, code.state( head ) ) ) ), "\}" )
+			: otherwise( stmt, code.line( code.seq( head, code.tabbed( statements( stmt.kids.at( 1 ), 0, code.state( head ) ) ) ), "\} else \{" ) )
+	}
+
+	otherwise( stmt: $bog_wire_self_parse_node, head: $bog_wire_self_emit_part ): $bog_wire_self_emit_part {
+		return code.line( code.seq( head, code.tabbed( statements( stmt.kids.at( 2 ), 0, code.state( head ) ) ) ), "\}" )
+	}
+
+	ex( expr: $bog_wire_self_parse_node, st: $bog_wire_self_emit_state ): $bog_wire_self_emit_part {
+		return form( expr, "t{st.temps + 1}", code.bump( st ) )
+	}
+
+	value( expr: $bog_wire_self_parse_node, want: $bog_wire_self_check_kind, st: $bog_wire_self_emit_state ): $bog_wire_self_emit_part {
+		return code.coerce( ex( expr, st ), of( expr ), want )
+	}
+
+	values( nodes: list $bog_wire_self_parse_node, wants: list $bog_wire_self_check_kind, at: int, st: $bog_wire_self_emit_state ): $bog_wire_self_emit_part {
+		return at >= nodes.size ? code.start( st )
+			: code.cons( value( nodes.at( at ), wants.get( at ) ?? void, st ), values( nodes, wants, at + 1, code.state( value( nodes.at( at ), wants.get( at ) ?? void, st ) ) ) )
+	}
+
+	arg_nodes( expr: $bog_wire_self_parse_node, at: int, until: int ): list $bog_wire_self_parse_node {
+		return at >= until ? [] : [ arg( expr, at ), ... arg_nodes( expr, at + 1, until ) ]
+	}
+
+	form( expr: $bog_wire_self_parse_node, out: text, st: $bog_wire_self_emit_state ): $bog_wire_self_emit_part {
+		return expr.kind == "int" || expr.kind == "float" ? code.put( st, out, "wire_val {out} = \{ .{expr.kind == "float" ? "f" : "i"} = {expr.value} \};" )
+			: expr.kind == "bool" ? code.put( st, out, "wire_val {out} = \{ .b = {expr.value} \};" )
+			: expr.kind == "none" ? code.put( st, out, "wire_val {out} = \{ .box = NULL \};" )
+			: expr.kind == "chunk" ? code.put( st, out, "wire_val {out} = {code.literal( code.chunk( expr.value ) )};" )
+			: expr.kind == "empty" ? code.put( st, out, "wire_val {out} = wire_text_lit( \"\", 0 );" )
+			: expr.kind == "text" ? text_at( expr, out, values( expr.kids.filter( interpolated ), [], 0, st ) )
+			: expr.kind == "name" ? name_at( expr, out, st )
+			: expr.kind == "field" && expr.value == "." ? field_at( expr, ex( expr.kids.at( 0 ), st ) )
+			: expr.kind == "field" ? maybe_at( expr, out, ex( expr.kids.at( 0 ), st ) )
+			: expr.kind == "call" ? call_at( expr, out, st, "" )
+			: expr.kind == "make" ? make_at( expr, out, st )
+			: expr.kind == "list" ? list_at( expr, out, "t{st.temps + 1}", code.typed( code.rows( code.start( code.bump( st ) ), [ "wire_list_builder t{st.temps + 1};", "wire_list_begin( &t{st.temps + 1}, {code.ty( of( expr ) )} );" ] ), of( expr ) ) )
+			: expr.kind == "dict" ? code.dict_new( out, of( expr ), expr.kids.size, values( expr.kids.fold( code.paired, [] ), code.alternate( of( expr ).kids.at( 0 ), of( expr ).kids.at( 1 ), expr.kids.size ), 0, st ) )
+			: expr.kind == "unary" ? unary_at( expr, out, ex( expr.kids.at( 0 ), st ) )
+			: expr.kind == "binary" ? binary_at( expr, out, st )
+			: cond_at( expr, out, ex( expr.kids.at( 0 ), st ) )
+	}
+
+	interpolated( part: $bog_wire_self_parse_node ) {
+		return part.kind != "chunk"
+	}
+
+	part_kind( part: $bog_wire_self_parse_node ) {
+		return part.kind == "chunk" ? "chunk" : of( part ).kind
+	}
+
+	text_at( expr: $bog_wire_self_parse_node, out: text, vals: $bog_wire_self_emit_part ) {
+		return code.fill( code.rows( code.taken( vals ), [ "wire_buf t{vals.temps + 1} = \{ 0 \};", ... code.buf_rows( expr.kids, expr.kids.map( part_kind ), vals.outs, "t{vals.temps + 1}", 0, 0 ) ] ), out, "wire_val {out} = wire_buf_done( &t{vals.temps + 1} );" )
+	}
+
+	name_at( expr: $bog_wire_self_parse_node, out: text, st: $bog_wire_self_emit_state ) {
+		return check.ref_kind( expr ) == "param" ? code.put( st, out, "wire_val {out} = {param_c( expr.value, st.capture )};" )
+			: check.ref_kind( expr ) == "self" ? code.put( st, out, "wire_val {out} = \{ .obj = self \};" )
+			: code.put( st, out, "wire_val {out} = wire_read( self, &M_{owner.c}__{expr.value}, NULL, NULL );" )
+	}
+
+	field_at( expr: $bog_wire_self_parse_node, target: $bog_wire_self_emit_part ): $bog_wire_self_emit_part {
+		return code.seq( target, access( expr, target.out, code.state( target ) ) )
+	}
+
+	access( expr: $bog_wire_self_parse_node, target: text, st: $bog_wire_self_emit_state ): $bog_wire_self_emit_part {
+		return reach( expr, target, "t{st.temps + 1}", code.bump( st ), check.ref_kind( expr ), via( of( expr.kids.at( 0 ) ) ), expr.kids.at( 1 ).value )
+	}
+
+	reach( expr: $bog_wire_self_parse_node, target: text, out: text, st: $bog_wire_self_emit_state, ref: text, base: $bog_wire_self_check_kind, name: text ) {
+		return ref == "member" ? code.put( st, out, "wire_val {out} = wire_read( {target}.obj, &M_{code.bare( base.name )}__{name}, NULL, NULL );" )
+			: ref == "field" ? code.put( st, out, "wire_val {out} = wire_record_get( {target}, {program.check.owner( base.name ).slot( name )} );" )
+			: ref == "text" && name == "size" ? code.typed( code.put( st, out, "wire_val {out} = \{ .i = wire_text_size( {target} ) \};" ), check.access( base, expr ) )
+			: ref == "text" && name == "trim" ? code.typed( code.put( st, out, "wire_val {out} = wire_text_trim( {target} );" ), check.access( base, expr ) )
+			: ref == "text" ? code.typed( code.put( st, out, "wire_val {out} = wire_text_{name}( {code.ty( check.access( base, expr ) )}, {target} );" ), check.access( base, expr ) )
+			: ref == "dict" && name == "size" ? code.put( st, out, "wire_val {out} = \{ .i = wire_dict_size( {target} ) \};" )
+			: ref == "dict" ? code.typed( code.put( st, out, "wire_val {out} = wire_dict_keys( {code.ty( check.access( base, expr ) )}, {target} );" ), check.access( base, expr ) )
+			: name == "size" ? code.put( st, out, "wire_val {out} = \{ .i = wire_list_size( {target} ) \};" )
+			: code.put( st, out, "wire_val {out} = wire_list_sum( {target} );" )
+	}
+
+	maybe_at( expr: $bog_wire_self_parse_node, out: text, target: $bog_wire_self_emit_part ): $bog_wire_self_emit_part {
+		return maybe_tail( expr, out, target.out, code.rows( target, [ "wire_val {out} = \{ .box = NULL \};", "if( {target.out}.box ) \{" ] ) )
+	}
+
+	maybe_tail( expr: $bog_wire_self_parse_node, out: text, target: text, head: $bog_wire_self_emit_part ): $bog_wire_self_emit_part {
+		return code.tail( out, head, code.coerce( unwrapped( expr, target, "t{head.temps + 1}", code.bump( code.state( head ) ) ), bare_kind( expr ), of( expr ) ) )
+	}
+
+	unwrapped( expr: $bog_wire_self_parse_node, target: text, inner: text, st: $bog_wire_self_emit_state ): $bog_wire_self_emit_part {
+		return code.seq( code.put( st, inner, "wire_val {inner} = ( ( wire_some* ) {target}.box )->value;" ), expr.kind == "call" ? call_at( expr, "t{st.temps + 1}", code.bump( st ), inner ) : access( expr, inner, st ) )
+	}
+
+	bare_kind( expr: $bog_wire_self_parse_node ) {
+		return expr.kind == "call" ? plain( expr ) : check.access( via( of( expr.kids.at( 0 ) ) ), expr )
+	}
+
+	plain( expr: $bog_wire_self_parse_node ) {
+		return check.member_call( via( of( expr.kids.at( 0 ).kids.at( 0 ) ) ), expr )
+	}
+
+	call_kind( expr: $bog_wire_self_parse_node, inner: text ) {
+		return inner == "" ? of( expr ) : plain( expr )
+	}
+
+	target_of( expr: $bog_wire_self_parse_node, st: $bog_wire_self_emit_state, inner: text ): $bog_wire_self_emit_part {
+		return inner == "" ? ex( expr.kids.at( 0 ).kids.at( 0 ), st ) : code.named( code.start( st ), inner )
+	}
+
+	call_at( expr: $bog_wire_self_parse_node, out: text, st: $bog_wire_self_emit_state, inner: text ): $bog_wire_self_emit_part {
+		return inner == "" && expr.kids.at( 0 ).kind == "field" && expr.kids.at( 0 ).value == "?." ? maybe_at( expr, out, ex( expr.kids.at( 0 ).kids.at( 0 ), st ) )
+			: called( expr, out, st, inner, check.call_ref( expr ) )
+	}
+
+	called( expr: $bog_wire_self_parse_node, out: text, st: $bog_wire_self_emit_state, inner: text, ref: text ): $bog_wire_self_emit_part {
+		return !check.builtin( expr ) && ( ref == "read" || ref == "write" || ref == "action" ) ? invoke( expr, out, ref, who( expr, st, inner ) )
+			: ref == "assert" ? code.named( code.call_effect( ex( arg( expr, 0 ), st ), "wire_assert( ", ".b, {where( expr )} );" ), "" )
+			: ref == "fail" ? code.fill( code.call_row( ex( arg( expr, 0 ), st ), "wire_fail( ", ", {where( expr.kids.at( 0 ) )} );" ), out, "wire_val {out} = \{ .box = NULL \};" )
+			: ref == "failed" ? trapped( expr, out, "t{st.temps + 1}", code.rows( code.start( code.bump( st ) ), [ "wire_val {out} = \{ .box = NULL \};", "wire_trap t{st.temps + 1};", "wire_trap_begin( &t{st.temps + 1} );", "if( WIRE_SETJMP( t{st.temps + 1}.frame.jump ) == 0 ) \{" ] ) )
+			: ref == "print" ? code.named( code.call_effect( ex( arg( expr, 0 ), st ), "wire_print( ", " );" ), "" )
+			: ref == "after" && arg( expr, 0 ).kind == "field" ? code.named( code.call_effect( ex( arg( expr, 0 ).kids.at( 0 ), st ), "wire_after( ", ".obj, A_{code.bare( via( of( arg( expr, 0 ).kids.at( 0 ) ) ).name )}__{arg( expr, 0 ).kids.at( 1 ).value} );" ), "" )
+			: ref == "after" ? code.named( code.effect( code.start( st ), "wire_after( self, A_{owner.c}__{arg( expr, 0 ).value} );" ), "" )
+			: ref == "file" ? code.around( ex( arg( expr, 0 ), st ), out, "wire_file( ", " )" )
+			: ref == "stdin" ? code.around( ex( arg( expr, 0 ), st ), out, "wire_stdin( ", ".i )" )
+			: ref == "request_method" || ref == "request_path" || ref == "request_body" ? code.around( ex( arg( expr, 0 ), st ), out, "wire_request_{ref.slice( 8, ref.size )}( ", ".i )" )
+			: ref == "write" || ref == "exec" || ref == "serve" || ref == "respond" ? code.effectful( out, ref, values( arg_nodes( expr, 0, arity( expr ) ), [], 0, st ) )
+			: ref == "list" ? listed( expr, out, inner, target_of( expr, st, inner ) )
+			: ref == "dict" ? dict_call( expr, out, call_kind( expr, inner ), target_of( expr, st, inner ) )
+			: code.text_op( out, op( expr ), call_kind( expr, inner ), target_of( expr, st, inner ), values( arg_nodes( expr, 0, arity( expr ) ), [], 0, code.state( target_of( expr, st, inner ) ) ) )
+	}
+
+	trapped( expr: $bog_wire_self_parse_node, out: text, trap: text, head: $bog_wire_self_emit_part ): $bog_wire_self_emit_part {
+		return code.named( code.typed( code.line( code.seq( head, code.tabbed( code.line( ex( arg( expr, 0 ), code.state( head ) ), "wire_trap_end( &{trap} );" ) ) ), "\} else {out} = wire_trap_catch( &{trap}, {code.ty( of( expr ) )} );" ), of( expr ) ), out )
+	}
+
+	dict_call( expr: $bog_wire_self_parse_node, out: text, kind: $bog_wire_self_check_kind, target: $bog_wire_self_emit_part ): $bog_wire_self_emit_part {
+		return op( expr ) == "get" ? code.dict_get( out, kind, target, ex( arg( expr, 0 ), code.state( target ) ) )
+			: dict_key( expr, out, kind, target, value( arg( expr, 0 ), kind.kids.at( 0 ), code.state( target ) ) )
+	}
+
+	dict_key( expr: $bog_wire_self_parse_node, out: text, kind: $bog_wire_self_check_kind, target: $bog_wire_self_emit_part, key: $bog_wire_self_emit_part ): $bog_wire_self_emit_part {
+		return op( expr ) == "drop" ? code.dict_drop( out, kind, target, key )
+			: code.dict_set( out, kind, target, key, value( arg( expr, 1 ), kind.kids.at( 1 ), code.state( key ) ) )
+	}
+
+	callee_owner( expr: $bog_wire_self_parse_node ) {
+		return expr.kids.at( 0 ).kind == "name" ? owner.name : via( of( expr.kids.at( 0 ).kids.at( 0 ) ) ).name
+	}
+
+	callee_name( expr: $bog_wire_self_parse_node ) {
+		return expr.kids.at( 0 ).kind == "name" ? expr.kids.at( 0 ).value : expr.kids.at( 0 ).kids.at( 1 ).value
+	}
+
+	callee( expr: $bog_wire_self_parse_node ) {
+		return member_ref( callee_owner( expr ), callee_name( expr ) )
+	}
+
+	wants( expr: $bog_wire_self_parse_node ) {
+		return program.check.range( callee( expr ).params.size ).map( callee( expr ).param_type )
+	}
+
+	who( expr: $bog_wire_self_parse_node, st: $bog_wire_self_emit_state, inner: text ): $bog_wire_self_emit_part {
+		return expr.kids.at( 0 ).kind == "field" ? code.named( target_of( expr, st, inner ), "{target_of( expr, st, inner ).out}.obj" ) : code.named( code.start( st ), "self" )
+	}
+
+	invoke( expr: $bog_wire_self_parse_node, out: text, mode: text, target: $bog_wire_self_emit_part ): $bog_wire_self_emit_part {
+		return mode == "action" ? code.act( "A_{code.bare( callee_owner( expr ) )}__{callee_name( expr )}", target, code.packed( values( arg_nodes( expr, 0, arity( expr ) ), wants( expr ), 0, code.state( target ) ) ) )
+			: mode == "read" ? code.read( out, "&M_{code.bare( callee_owner( expr ) )}__{callee_name( expr )}", target, code.packed( values( arg_nodes( expr, 0, callee( expr ).key_count ), wants( expr ), 0, code.state( target ) ) ) )
+			: written( expr, out, target, code.packed( values( arg_nodes( expr, 0, callee( expr ).key_count ), wants( expr ), 0, code.state( target ) ) ) )
+	}
+
+	written( expr: $bog_wire_self_parse_node, out: text, target: $bog_wire_self_emit_part, keys: $bog_wire_self_emit_part ): $bog_wire_self_emit_part {
+		return code.write( out, "&M_{code.bare( callee_owner( expr ) )}__{callee_name( expr )}", target, keys, value( arg( expr, callee( expr ).key_count ), wants( expr ).at( callee( expr ).key_count ), code.state( keys ) ) )
+	}
+
+	fn_node( expr: $bog_wire_self_parse_node ) {
+		return arg( expr, 0 )
+	}
+
+	fn_owner( expr: $bog_wire_self_parse_node ) {
+		return fn_node( expr ).kind == "field" ? via( of( fn_node( expr ).kids.at( 0 ) ) ).name : owner.name
+	}
+
+	fn_name( expr: $bog_wire_self_parse_node ) {
+		return fn_node( expr ).kind == "field" ? fn_node( expr ).kids.at( 1 ).value : fn_node( expr ).value
+	}
+
+	fn_check( expr: $bog_wire_self_parse_node ) {
+		return member_ref( fn_owner( expr ), fn_name( expr ) )
+	}
+
+	fn_part( expr: $bog_wire_self_parse_node, st: $bog_wire_self_emit_state ): $bog_wire_self_emit_part {
+		return fn_node( expr ).kind == "field" ? code.named( ex( fn_node( expr ).kids.at( 0 ), st ), "{ex( fn_node( expr ).kids.at( 0 ), st ).out}.obj" ) : code.named( code.start( st ), "self" )
+	}
+
+	scan( expr: $bog_wire_self_parse_node ) {
+		return fn_check( expr ).pure && ( fn_check( expr ).value.kind == "int" || fn_check( expr ).value.kind == "bool" || fn_check( expr ).value.kind == "object" )
+			? "F_{code.bare( fn_owner( expr ) )}__{fn_name( expr )}, {code.wkind( fn_check( expr ).value.kind )}"
+			: ""
+	}
+
+	head( expr: $bog_wire_self_parse_node, kind: $bog_wire_self_check_kind, items: text, who: text ) {
+		return "{code.ty( kind )}, {items}, {who}, &M_{code.bare( fn_owner( expr ) )}__{fn_name( expr )}"
+	}
+
+	listed( expr: $bog_wire_self_parse_node, out: text, inner: text, items: $bog_wire_self_emit_part ): $bog_wire_self_emit_part {
+		return op( expr ) == "join" ? code.joined( out, items, ex( arg( expr, 0 ), code.state( items ) ) )
+			: op( expr ) == "get" ? code.got( out, call_kind( expr, inner ), items, ex( arg( expr, 0 ), code.state( items ) ) )
+			: op( expr ) == "at" ? code.item( out, where( expr.kids.at( 0 ) ), items, ex( arg( expr, 0 ), code.state( items ) ) )
+			: walk( expr, out, call_kind( expr, inner ), items.out, fn_part( expr, code.state( items ) ).out, code.typed( code.seq( items, fn_part( expr, code.state( items ) ) ), call_kind( expr, inner ) ) )
+	}
+
+	walk( expr: $bog_wire_self_parse_node, out: text, kind: $bog_wire_self_check_kind, items: text, who: text, base: $bog_wire_self_emit_part ): $bog_wire_self_emit_part {
+		return op( expr ) == "map" || op( expr ) == "sort" ? code.fill( base, out, "wire_val {out} = wire_list_{op( expr )}( {head( expr, kind, items, who )} );" )
+			: op( expr ) == "fold" ? code.around( code.seq( base, value( arg( expr, 1 ), fn_check( expr ).value, code.state( base ) ) ), out, "wire_list_fold( {head( expr, kind, items, who )}, ", " )" )
+			: ( op( expr ) == "find" || op( expr ) == "drop" ) && scan( expr ) != "" ? code.around( code.seq( base, value( arg( expr, 1 ), fn_check( expr ).value, code.state( base ) ) ), out, "wire_list_{op( expr )}_pure( {code.ty( kind )}, {items}, {who}, {scan( expr )}, ", " )" )
+			: op( expr ) == "find" || op( expr ) == "drop" ? code.around( code.seq( base, value( arg( expr, 1 ), fn_check( expr ).value, code.state( base ) ) ), out, "wire_list_{op( expr )}( {head( expr, kind, items, who )}, ", " )" )
+			: op( expr ) == "filter" && scan( expr ) != "" ? code.fill( base, out, "wire_val {out} = wire_list_drop_pure( {code.ty( kind )}, {items}, {who}, {scan( expr )}, ( wire_val )\{ .b = false \} );" )
+			: op( expr ) == "filter" ? code.fill( base, out, "wire_val {out} = wire_list_drop( {head( expr, kind, items, who )}, ( wire_val )\{ .b = false \} );" )
+			: op( expr ) == "any" || op( expr ) == "all" ? code.fill( base, out, "wire_val {out} = \{ .b = {scanned( expr, items, who )} {op( expr ) == "all" ? "<" : ">="} 0 \};" )
+			: upsert( expr, out, kind, items, who, value( arg( expr, 1 ), fn_check( expr ).value, code.state( base ) ), base )
+	}
+
+	scanned( expr: $bog_wire_self_parse_node, items: text, who: text ) {
+		return scan( expr ) != ""
+			? "wire_scan( {items}, {who}, {scan( expr )}, ( wire_val )\{ .b = {op( expr ) == "all" ? "false" : "true"} \}, 0 )"
+			: "wire_list_index( {items}, {who}, &M_{code.bare( fn_owner( expr ) )}__{fn_name( expr )}, ( wire_val )\{ .b = {op( expr ) == "all" ? "false" : "true"} \} )"
+	}
+
+	upsert( expr: $bog_wire_self_parse_node, out: text, kind: $bog_wire_self_check_kind, items: text, who: text, key: $bog_wire_self_emit_part, base: $bog_wire_self_emit_part ): $bog_wire_self_emit_part {
+		return code.around( code.seq( code.seq( base, key ), value( arg( expr, 2 ), kind.kids.at( 0 ), code.state( key ) ) ), out, scan( expr ) != ""
+			? "wire_list_upsert_pure( {code.ty( kind )}, {items}, {who}, {scan( expr )}, {key.out}, "
+			: "wire_list_upsert( {head( expr, kind, items, who )}, {key.out}, ", " )" )
+	}
+
+	make_at( expr: $bog_wire_self_parse_node, out: text, st: $bog_wire_self_emit_state ): $bog_wire_self_emit_part {
+		return program.check.is_record( expr.value ) ? code.record_new( out, program.check.refer( expr.value ), values( record_nodes( expr, 0 ), program.owner( expr.value ).field_kinds, 0, st ) )
+			: object_at( expr, out, "t{st.temps + 1}", code.put( code.bump( st ), "", "wire_obj* t{st.temps + 1} = wire_obj_new( &C_{code.bare( expr.value )}, false );" ) )
+	}
+
+	record_nodes( expr: $bog_wire_self_parse_node, at: int ): list $bog_wire_self_parse_node {
+		return at >= program.check.fields_of( expr.value ).size ? []
+			: [ check.entry_value( expr.kids.at( program.check.seek( expr.kids, program.check.fields_of( expr.value ).at( at ).value, 0 ) ) ), ... record_nodes( expr, at + 1 ) ]
+	}
+
+	entry_name( entry: $bog_wire_self_parse_node ) {
+		return entry.value
+	}
+
+	implicit( expr: $bog_wire_self_parse_node, prop: $bog_wire_self_parse_node ) {
+		return prop.kind == "abstract" && program.check.seek( expr.kids, prop.value, 0 ) < 0
+	}
+
+	implicit_names( expr: $bog_wire_self_parse_node, at: int ): list text {
+		return at >= program.check.owner( expr.value ).node.kids.size ? []
+			: implicit( expr, program.check.owner( expr.value ).node.kids.at( at ) ) ? [ program.check.owner( expr.value ).node.kids.at( at ).value, ... implicit_names( expr, at + 1 ) ]
+			: implicit_names( expr, at + 1 )
+	}
+
+	bind_names( expr: $bog_wire_self_parse_node ) {
+		return [ ... expr.kids.map( entry_name ), ... implicit_names( expr, 0 ) ]
+	}
+
+	bind_value( expr: $bog_wire_self_parse_node, at: int ) {
+		return at < expr.kids.size ? expr.kids.at( at ).kids.at( 0 ) : program.check.named_as( bind_names( expr ).at( at ), expr )
+	}
+
+	param_cs( capture: bool ) {
+		return capture ? program.check.range( check.params.size ).map( code.captured ) : check.params.map( own_c )
+	}
+
+	own_c( param: $bog_wire_self_parse_node ) {
+		return param_c( param.value, false )
+	}
+
+	param_kinds() {
+		return program.check.range( check.params.size ).map( check.param_kind )
+	}
+
+	captured( obj: text, head: $bog_wire_self_emit_part ) {
+		return check.params.size == 0 ? code.line( head, "wire_obj_capture( {obj}, self, 0, NULL, NULL );" )
+			: code.capture( obj, head, param_kinds, param_cs( head.capture ) )
+	}
+
+	object_at( expr: $bog_wire_self_parse_node, out: text, obj: text, head: $bog_wire_self_emit_part ): $bog_wire_self_emit_part {
+		return bind_names( expr ).size == 0 ? code.fill( head, out, "wire_val {out} = \{ .obj = {obj} \};" )
+			: code.fill( code.seq( captured( obj, head ), binds( expr, obj, 0, code.state( captured( obj, head ) ) ) ), out, "wire_val {out} = \{ .obj = {obj} \};" )
+	}
+
+	binds( expr: $bog_wire_self_parse_node, obj: text, at: int, st: $bog_wire_self_emit_state ): $bog_wire_self_emit_part {
+		return at >= bind_names( expr ).size ? code.start( st )
+			: code.seq( bound( expr, obj, at, st ), binds( expr, obj, at + 1, code.state( bound( expr, obj, at, st ) ) ) )
+	}
+
+	bound( expr: $bog_wire_self_parse_node, obj: text, at: int, st: $bog_wire_self_emit_state ): $bog_wire_self_emit_part {
+		return code.line( site( bind_value( expr, at ), member_ref( expr.value, bind_names( expr ).at( at ) ).value, st ), "{obj}->binds[ {program.owner( expr.value ).bind( program.check.owner( expr.value ).slot( bind_names( expr ).at( at ) ) )} ] = S_{st.sites + 1};" )
+	}
+
+	site( expr: $bog_wire_self_parse_node, kind: $bog_wire_self_check_kind, st: $bog_wire_self_emit_state ): $bog_wire_self_emit_part {
+		return code.sited( "S_{st.sites + 1}", st.capture, value( expr, kind, code.enter( st ) ) )
+	}
+
+	list_at( expr: $bog_wire_self_parse_node, out: text, builder: text, head: $bog_wire_self_emit_part ): $bog_wire_self_emit_part {
+		return code.fill( code.seq( head, list_items( expr, builder, 0, code.state( head ) ) ), out, "wire_val {out} = wire_list_end( &{builder} );" )
+	}
+
+	list_items( expr: $bog_wire_self_parse_node, builder: text, at: int, st: $bog_wire_self_emit_state ): $bog_wire_self_emit_part {
+		return at >= expr.kids.size ? code.start( st )
+			: code.seq( list_item( expr, builder, at, st ), list_items( expr, builder, at + 1, code.state( list_item( expr, builder, at, st ) ) ) )
+	}
+
+	list_item( expr: $bog_wire_self_parse_node, builder: text, at: int, st: $bog_wire_self_emit_state ): $bog_wire_self_emit_part {
+		return expr.kids.at( at ).kind == "spread" ? code.call_row( ex( expr.kids.at( at ).kids.at( 0 ), st ), "wire_list_add_all( &{builder}, ", " );" )
+			: code.call_row( value( expr.kids.at( at ), of( expr ).kids.at( 0 ), st ), "wire_list_add( &{builder}, ", " );" )
+	}
+
+	unary_at( expr: $bog_wire_self_parse_node, out: text, target: $bog_wire_self_emit_part ) {
+		return expr.value == "!" ? code.around( target, out, "\{ .b = !", ".b \}" )
+			: of( expr ).kind == "float" ? code.around( target, out, "\{ .f = -", ".f \}" )
+			: code.around( target, out, "\{ .i = -", ".i \}" )
+	}
+
+	binary_at( expr: $bog_wire_self_parse_node, out: text, st: $bog_wire_self_emit_state ): $bog_wire_self_emit_part {
+		return expr.value == "??" ? coalesce( expr, out, ex( expr.kids.at( 0 ), st ) )
+			: expr.value == "&&" || expr.value == "||" ? logic( expr, out, ex( expr.kids.at( 0 ), st ) )
+			: arith( expr, out, ex( expr.kids.at( 0 ), st ), ex( expr.kids.at( 1 ), code.state( ex( expr.kids.at( 0 ), st ) ) ) )
+	}
+
+	coalesce( expr: $bog_wire_self_parse_node, out: text, left: $bog_wire_self_emit_part ): $bog_wire_self_emit_part {
+		return coalesced( expr, out, code.rows( left, [
+			"wire_val {out};",
+			"if( {left.out}.box ) \{",
+			of( expr ).kind == "maybe" ? "\t{out} = {left.out};" : "\t{out} = ( ( wire_some* ) {left.out}.box )->value;",
+			"\} else \{",
+		] ) )
+	}
+
+	coalesced( expr: $bog_wire_self_parse_node, out: text, head: $bog_wire_self_emit_part ): $bog_wire_self_emit_part {
+		return code.tail( out, head, value( expr.kids.at( 1 ), of( expr ), code.state( head ) ) )
+	}
+
+	logic( expr: $bog_wire_self_parse_node, out: text, left: $bog_wire_self_emit_part ): $bog_wire_self_emit_part {
+		return logical( expr, out, code.rows( left, [ "wire_val {out} = {left.out};", "if( {expr.value == "&&" ? "" : "!"}{left.out}.b ) \{" ] ) )
+	}
+
+	logical( expr: $bog_wire_self_parse_node, out: text, head: $bog_wire_self_emit_part ): $bog_wire_self_emit_part {
+		return code.tail( out, head, ex( expr.kids.at( 1 ), code.state( head ) ) )
+	}
+
+	united( expr: $bog_wire_self_parse_node ) {
+		return code.unite( of( expr.kids.at( 0 ) ), of( expr.kids.at( 1 ) ) )
+	}
+
+	arith( expr: $bog_wire_self_parse_node, out: text, left: $bog_wire_self_emit_part, right: $bog_wire_self_emit_part ): $bog_wire_self_emit_part {
+		return expr.value == "==" || expr.value == "!=" ? equal( expr, out, right.out, code.coerce( code.named( code.seq( left, right ), left.out ), of( expr.kids.at( 0 ) ), united( expr ) ) )
+			: code.fill( code.seq( left, right ), out, code.operate( expr.value, of( expr.kids.at( 0 ) ).kind, left.out, right.out, out ) )
+	}
+
+	equal( expr: $bog_wire_self_parse_node, out: text, right: text, left: $bog_wire_self_emit_part ): $bog_wire_self_emit_part {
+		return code.equality( out, expr.value, united( expr ), left.out, code.coerce( code.named( left, right ), of( expr.kids.at( 1 ) ), united( expr ) ) )
+	}
+
+	cond_at( expr: $bog_wire_self_parse_node, out: text, test: $bog_wire_self_emit_part ): $bog_wire_self_emit_part {
+		return cond_then( expr, out, code.rows( test, [ "wire_val {out};", "if( {test.out}.b ) \{" ] ) )
+	}
+
+	cond_then( expr: $bog_wire_self_parse_node, out: text, head: $bog_wire_self_emit_part ): $bog_wire_self_emit_part {
+		return cond_else( expr, out, code.line( code.seq( head, code.tabbed( code.assign( out, value( expr.kids.at( 1 ), of( expr ), code.state( head ) ) ) ) ), "\} else \{" ) )
+	}
+
+	cond_else( expr: $bog_wire_self_parse_node, out: text, head: $bog_wire_self_emit_part ): $bog_wire_self_emit_part {
+		return code.tail( out, head, value( expr.kids.at( 2 ), of( expr ), code.state( head ) ) )
+	}
+
+}
+
+object $bog_wire_self_emit_code {
+
+	part(
+		lines: list text,
+		out: text,
+		outs: list text,
+		temps: int,
+		places: int,
+		sites: int,
+		capture: bool,
+		kinds: list $bog_wire_self_check_kind,
+		protos: list text,
+		descs: list text,
+		bodies: list text,
+	) {
+		return $bog_wire_self_emit_part{ lines, out, outs, temps, places, sites, capture, kinds, protos, descs, bodies }
+	}
+
+	start( st: $bog_wire_self_emit_state ) {
+		return part( [], "", [], st.temps, st.places, st.sites, st.capture, [], [], [], [] )
+	}
+
+	state( p: $bog_wire_self_emit_part ) {
+		return $bog_wire_self_emit_state{ temps: p.temps, places: p.places, sites: p.sites, capture: p.capture }
+	}
+
+	bump( st: $bog_wire_self_emit_state ) {
+		return $bog_wire_self_emit_state{ temps: st.temps + 1, places: st.places, sites: st.sites, capture: st.capture }
+	}
+
+	enter( st: $bog_wire_self_emit_state ) {
+		return $bog_wire_self_emit_state{ temps: st.temps, places: st.places, sites: st.sites + 1, capture: true }
+	}
+
+	rows( p: $bog_wire_self_emit_part, more: list text ) {
+		return part( [ ... p.lines, ... more ], p.out, p.outs, p.temps, p.places, p.sites, p.capture, p.kinds, p.protos, p.descs, p.bodies )
+	}
+
+	line( p: $bog_wire_self_emit_part, row: text ) {
+		return rows( p, [ row ] )
+	}
+
+	named( p: $bog_wire_self_emit_part, out: text ) {
+		return part( p.lines, out, [], p.temps, p.places, p.sites, p.capture, p.kinds, p.protos, p.descs, p.bodies )
+	}
+
+	put( st: $bog_wire_self_emit_state, out: text, row: text ) {
+		return named( line( start( st ), row ), out )
+	}
+
+	fill( p: $bog_wire_self_emit_part, out: text, row: text ) {
+		return named( line( p, row ), out )
+	}
+
+	call_row( p: $bog_wire_self_emit_part, before: text, after: text ) {
+		return line( p, "{before}{p.out}{after}" )
+	}
+
+	around( p: $bog_wire_self_emit_part, out: text, before: text, after: text ) {
+		return fill( p, out, "wire_val {out} = {before}{p.out}{after};" )
+	}
+
+	assign( out: text, p: $bog_wire_self_emit_part ) {
+		return line( p, "{out} = {p.out};" )
+	}
+
+	typed( p: $bog_wire_self_emit_part, kind: $bog_wire_self_check_kind ) {
+		return part( p.lines, p.out, p.outs, p.temps, p.places, p.sites, p.capture, [ ... p.kinds, kind ], p.protos, p.descs, p.bodies )
+	}
+
+	taken( p: $bog_wire_self_emit_part ) {
+		return part( p.lines, p.out, p.outs, p.temps + 1, p.places, p.sites, p.capture, p.kinds, p.protos, p.descs, p.bodies )
+	}
+
+	placed( p: $bog_wire_self_emit_part ) {
+		return part( p.lines, p.out, p.outs, p.temps, p.places + 1, p.sites, p.capture, p.kinds, p.protos, p.descs, p.bodies )
+	}
+
+	seq( a: $bog_wire_self_emit_part, b: $bog_wire_self_emit_part ) {
+		return part( [ ... a.lines, ... b.lines ], b.out, b.outs, b.temps, b.places, b.sites, b.capture, [ ... a.kinds, ... b.kinds ], [ ... a.protos, ... b.protos ], [ ... a.descs, ... b.descs ], [ ... a.bodies, ... b.bodies ] )
+	}
+
+	cons( a: $bog_wire_self_emit_part, b: $bog_wire_self_emit_part ) {
+		return part( [ ... a.lines, ... b.lines ], b.out, [ a.out, ... b.outs ], b.temps, b.places, b.sites, b.capture, [ ... a.kinds, ... b.kinds ], [ ... a.protos, ... b.protos ], [ ... a.descs, ... b.descs ], [ ... a.bodies, ... b.bodies ] )
+	}
+
+	tab( row: text ) {
+		return "\t{row}"
+	}
+
+	tabbed( p: $bog_wire_self_emit_part ) {
+		return part( p.lines.map( tab ), p.out, p.outs, p.temps, p.places, p.sites, p.capture, p.kinds, p.protos, p.descs, p.bodies )
+	}
+
+	tail( out: text, head: $bog_wire_self_emit_part, inner: $bog_wire_self_emit_part ) {
+		return named( line( seq( head, tabbed( assign( out, inner ) ) ), "\}" ), out )
+	}
+
+	effect( p: $bog_wire_self_emit_part, row: text ) {
+		return placed( rows( p, [ "if( wire_effect( {p.places + 1} ) ) \{", "\t{row}", "\}" ] ) )
+	}
+
+	call_effect( p: $bog_wire_self_emit_part, before: text, after: text ) {
+		return effect( p, "{before}{p.out}{after}" )
+	}
+
+	effectful( out: text, name: text, args: $bog_wire_self_emit_part ) {
+		return named( placed( rows( args, [
+			"wire_val {out};",
+			"if( wire_effect( {args.places + 1} ) ) \{",
+			"\t{out}.{name == "exec" ? "i" : "b"} = wire_{name}( {suffixed( args.outs, name, 0 ).join( ", " )} );",
+			"\twire_result_set( {out}.{name == "exec" ? "i" : "b"} );",
+			"\} else {out}.{name == "exec" ? "i" : "b"} = wire_result_get();",
+		] ) ), out )
+	}
+
+	suffixed( outs: list text, name: text, at: int ): list text {
+		return at >= outs.size ? [] : [ "{outs.at( at )}{name == "serve" || name == "respond" && at < 2 ? ".i" : ""}", ... suffixed( outs, name, at + 1 ) ]
+	}
+
+	packed( p: $bog_wire_self_emit_part ) {
+		return p.outs.size == 0 ? named( p, "NULL" )
+			: part( [ ... p.lines, "wire_val t{p.temps + 1}[] = \{ {p.outs.join( ", " )} \};" ], "t{p.temps + 1}", [], p.temps + 1, p.places, p.sites, p.capture, p.kinds, p.protos, p.descs, p.bodies )
+	}
+
+	act( name: text, target: $bog_wire_self_emit_part, args: $bog_wire_self_emit_part ) {
+		return named( placed( line( seq( target, args ), "\{ uint64_t wire_path = wire_call( {args.places + 1} ); {name}( {target.out}, {args.out} ); wire_back( wire_path ); \}" ) ), "" )
+	}
+
+	read( out: text, member: text, target: $bog_wire_self_emit_part, args: $bog_wire_self_emit_part ) {
+		return fill( seq( target, args ), out, "wire_val {out} = wire_read( {target.out}, {member}, {args.out}, NULL );" )
+	}
+
+	write( out: text, member: text, target: $bog_wire_self_emit_part, args: $bog_wire_self_emit_part, next: $bog_wire_self_emit_part ) {
+		return named( placed( rows( seq( seq( target, args ), next ), [
+			"wire_val {out};",
+			"if( wire_effect( {next.places + 1} ) ) {out} = wire_read( {target.out}, {member}, {args.out}, &{next.out} );",
+			"else {out} = wire_read( {target.out}, {member}, {args.out}, NULL );",
+		] ) ), out )
+	}
+
+	joined( out: text, items: $bog_wire_self_emit_part, arg: $bog_wire_self_emit_part ) {
+		return fill( seq( items, arg ), out, "wire_val {out} = wire_list_join( {items.out}, {arg.out} );" )
+	}
+
+	got( out: text, kind: $bog_wire_self_check_kind, items: $bog_wire_self_emit_part, arg: $bog_wire_self_emit_part ) {
+		return fill( seq( typed( items, kind ), arg ), out, "wire_val {out} = wire_list_get( {ty( kind )}, {items.out}, {arg.out}.i );" )
+	}
+
+	item( out: text, where: text, items: $bog_wire_self_emit_part, arg: $bog_wire_self_emit_part ) {
+		return fill( seq( items, arg ), out, "wire_val {out} = wire_list_item( {items.out}, {arg.out}.i, {where} );" )
+	}
+
+	dict_get( out: text, kind: $bog_wire_self_check_kind, target: $bog_wire_self_emit_part, key: $bog_wire_self_emit_part ) {
+		return fill( seq( typed( target, kind ), key ), out, "wire_val {out} = wire_dict_get( {ty( kind )}, {target.out}, {key.out} );" )
+	}
+
+	dict_drop( out: text, kind: $bog_wire_self_check_kind, target: $bog_wire_self_emit_part, key: $bog_wire_self_emit_part ) {
+		return fill( typed( seq( target, key ), kind ), out, "wire_val {out} = wire_dict_drop( {ty( kind )}, {target.out}, {key.out} );" )
+	}
+
+	dict_set( out: text, kind: $bog_wire_self_check_kind, target: $bog_wire_self_emit_part, key: $bog_wire_self_emit_part, item: $bog_wire_self_emit_part ) {
+		return fill( typed( seq( seq( target, key ), item ), kind ), out, "wire_val {out} = wire_dict_set( {ty( kind )}, {target.out}, {key.out}, {item.out} );" )
+	}
+
+	dict_new( out: text, kind: $bog_wire_self_check_kind, size: int, pairs: $bog_wire_self_emit_part ) {
+		return fill( typed( rows( taken( pairs ), size == 0 ? [] : [ "wire_val t{pairs.temps + 1}[] = \{ {pairs.outs.join( ", " )} \};" ] ), kind ), out, "wire_val {out} = wire_dict_new( {ty( kind )}, {size == 0 ? "NULL" : "t{pairs.temps + 1}"}, {size} );" )
+	}
+
+	paired( acc: list $bog_wire_self_parse_node, pair: $bog_wire_self_parse_node ) {
+		return [ ... acc, pair.kids.at( 0 ), pair.kids.at( 1 ) ]
+	}
+
+	alternate( key: $bog_wire_self_check_kind, item: $bog_wire_self_check_kind, size: int ): list $bog_wire_self_check_kind {
+		return size == 0 ? [] : [ key, item, ... alternate( key, item, size - 1 ) ]
+	}
+
+	text_op( out: text, name: text, kind: $bog_wire_self_check_kind, target: $bog_wire_self_emit_part, args: $bog_wire_self_emit_part ) {
+		return fill( typed( seq( target, args ), kind ), out, name == "slice"
+			? "wire_val {out} = wire_text_slice( {target.out}, {args.outs.at( 0 )}.i, {args.outs.at( 1 )}.i );"
+			: "wire_val {out} = wire_text_{name}( {ty( kind )}, {target.out}, {args.outs.at( 0 )} );" )
+	}
+
+	record_new( out: text, kind: $bog_wire_self_check_kind, fields: $bog_wire_self_emit_part ) {
+		return fill( typed( line( taken( fields ), "wire_val t{fields.temps + 1}[] = \{ {fields.outs.join( ", " )} \};" ), kind ), out, "wire_val {out} = wire_record_new( {ty( kind )}, t{fields.temps + 1} );" )
+	}
+
+	captured( at: int ) {
+		return "cap[ {at} ]"
+	}
+
+	capture( obj: text, head: $bog_wire_self_emit_part, kinds: list $bog_wire_self_check_kind, cs: list text ) {
+		return part(
+			[ ... head.lines, "wire_val t{head.temps + 1}[] = \{ {cs.join( ", " )} \};", "wire_obj_capture( {obj}, self, {kinds.size}, CT_{head.sites + 1}, t{head.temps + 1} );" ],
+			head.out,
+			[],
+			head.temps + 1,
+			head.places,
+			head.sites,
+			head.capture,
+			[ ... head.kinds, ... kinds ],
+			head.protos,
+			[ ... head.descs, "static const wire_type* const CT_{head.sites + 1}[] = \{ {kinds.map( ty ).join( ", " )} \};" ],
+			head.bodies,
+		)
+	}
+
+	closed( p: $bog_wire_self_emit_part, head: list text, proto: list text ) {
+		return part( [], "", [], p.temps, p.places, p.sites, p.capture, p.kinds, [ ... p.protos, ... proto ], p.descs, [ ... p.bodies, [ ... head, ... p.lines.map( tab ), "\}" ].join( "\n" ) ] )
+	}
+
+	sited( name: text, capture: bool, p: $bog_wire_self_emit_part ) {
+		return part( [], name, [], p.temps, p.places, p.sites, capture, p.kinds, [ ... p.protos, "static void {name}( wire_obj* child, wire_val* out );" ], p.descs, [ ... p.bodies, [
+			"static void {name}( wire_obj* child, wire_val* out ) \{",
+			"\twire_obj* self = child->bind_owner;",
+			"\tconst wire_val* cap = child->captured;",
+			"\t( void ) self; ( void ) cap;",
+			... p.lines.map( tab ),
+			"\t*out = {p.out};",
+			"\}",
+		].join( "\n" ) ] )
+	}
+
+	coerce( p: $bog_wire_self_emit_part, from: $bog_wire_self_check_kind, to: $bog_wire_self_check_kind ) {
+		return to.kind != "maybe" || from.kind == "maybe" || from.kind == "none" || from.kind == "never" || from.kind == "error" ? p
+			: part( [ ... p.lines, "wire_val t{p.temps + 1} = wire_some_new( {ty( to )}, {p.out} );" ], "t{p.temps + 1}", p.outs, p.temps + 1, p.places, p.sites, p.capture, [ ... p.kinds, to ], p.protos, p.descs, p.bodies )
+	}
+
+	field( kind: text ) {
+		return kind == "float" ? "f" : kind == "bool" ? "b" : "i"
+	}
+
+	operate( op: text, kind: text, left: text, right: text, out: text ) {
+		return op == "<" || op == "<=" || op == ">" || op == ">=" ? ( kind == "text" ? "wire_val {out} = \{ .b = wire_text_cmp( {left}, {right} ) {op} 0 \};" : "wire_val {out} = \{ .b = {left}.{field( kind )} {op} {right}.{field( kind )} \};" )
+			: kind == "text" ? "wire_val {out} = wire_text_cat( {left}, {right} );"
+			: op == "%" && kind == "float" ? "wire_val {out} = \{ .f = fmod( {left}.f, {right}.f ) \};"
+			: "wire_val {out} = \{ .{field( kind )} = {left}.{field( kind )} {op} {right}.{field( kind )} \};"
+	}
+
+	equality( out: text, op: text, united: $bog_wire_self_check_kind, left: text, right: $bog_wire_self_emit_part ) {
+		return fill( typed( right, united ), out, "wire_val {out} = \{ .b = {op == "!=" ? "!" : ""}wire_eq( {ty( united )}, {left}, {right.out} ) \};" )
+	}
+
+	wrap( kind: text, item: $bog_wire_self_check_kind ) {
+		return $bog_wire_self_check_kind{ kind, name: "", member: "", kids: [ item ] }
+	}
+
+	unite( left: $bog_wire_self_check_kind, right: $bog_wire_self_check_kind ): $bog_wire_self_check_kind {
+		return left.kind == "never" ? right
+			: right.kind == "never" ? left
+			: left.kind == "none" ? ( right.kind == "maybe" || right.kind == "none" ? right : wrap( "maybe", right ) )
+			: right.kind == "none" ? unite( right, left )
+			: right.kind == "maybe" && left.kind != "maybe" ? right
+			: left.kind == "list" && right.kind == "list" ? wrap( "list", unite( left.kids.at( 0 ), right.kids.at( 0 ) ) )
+			: left.kind == "dict" && right.kind == "dict" ? $bog_wire_self_check_kind{ kind: "dict", name: "", member: "", kids: [ unite( left.kids.at( 0 ), right.kids.at( 0 ) ), unite( left.kids.at( 1 ), right.kids.at( 1 ) ) ] }
+			: left
+	}
+
+	norm( kind: $bog_wire_self_check_kind ) {
+		return kind.kind == "none" ? wrap( "maybe", $bog_wire_self_check_kind{ kind: "void", name: "", member: "", kids: [] } ) : kind
+	}
+
+	type_key( kind: $bog_wire_self_check_kind ): text {
+		return kind.kind == "list" || kind.kind == "maybe" ? "{kind.kind}({type_key( kind.kids.at( 0 ) )})"
+			: kind.kind == "dict" ? "dict({type_key( kind.kids.at( 0 ) )},{type_key( kind.kids.at( 1 ) )})"
+			: kind.kind == "record" || kind.kind == "object" ? kind.name
+			: kind.kind == "method" ? "{kind.name}.{kind.member}"
+			: kind.kind
+	}
+
+	ty( kind: $bog_wire_self_check_kind ) {
+		return "«{type_key( norm( kind ) )}»"
+	}
+
+	wkind( kind: text ) {
+		return [
+			"int": "WIRE_INT", "float": "WIRE_FLOAT", "bool": "WIRE_BOOL", "text": "WIRE_TEXT", "list": "WIRE_LIST", "dict": "WIRE_DICT",
+			"maybe": "WIRE_MAYBE", "record": "WIRE_RECORD", "object": "WIRE_OBJECT", "void": "WIRE_VOID", "never": "WIRE_VOID",
+		].get( kind ) ?? "undefined"
+	}
+
+	types( fields: dict text list $bog_wire_self_check_kind ) {
+		return $bog_wire_self_emit_types{ names: [:], defs: [], fields }
+	}
+
+	shaped( acc: dict text list $bog_wire_self_check_kind, shape: $bog_wire_self_emit_shape ) {
+		return acc.set( shape.name, shape.kinds )
+	}
+
+	tname( acc: $bog_wire_self_emit_types, kind: $bog_wire_self_check_kind ) {
+		return "T{acc.names.get( type_key( norm( kind ) ) ) ?? -1}"
+	}
+
+	refs( acc: $bog_wire_self_emit_types, kinds: list $bog_wire_self_check_kind, at: int ): list text {
+		return at >= kinds.size ? [] : [ "&{tname( acc, kinds.at( at ) )}", ... refs( acc, kinds, at + 1 ) ]
+	}
+
+	register( acc: $bog_wire_self_emit_types, kind: $bog_wire_self_check_kind ): $bog_wire_self_emit_types {
+		return kind.kind == "none" ? register( acc, norm( kind ) )
+			: acc.names.get( type_key( kind ) ) != none ? acc
+			: defined( inner_types( claimed( acc, kind ), kind ), kind )
+	}
+
+	claimed( acc: $bog_wire_self_emit_types, kind: $bog_wire_self_check_kind ) {
+		return $bog_wire_self_emit_types{ names: acc.names.set( type_key( kind ), acc.names.size ), defs: acc.defs, fields: acc.fields }
+	}
+
+	inner_types( acc: $bog_wire_self_emit_types, kind: $bog_wire_self_check_kind ): $bog_wire_self_emit_types {
+		return kind.kind == "list" || kind.kind == "maybe" ? register( acc, kind.kids.at( 0 ) )
+			: kind.kind == "dict" ? register( register( acc, kind.kids.at( 1 ) ), kind.kids.at( 0 ) )
+			: kind.kind == "record" ? ( acc.fields.get( kind.name ) ?? [] ).fold( register, acc )
+			: acc
+	}
+
+	defined( acc: $bog_wire_self_emit_types, kind: $bog_wire_self_check_kind ) {
+		return $bog_wire_self_emit_types{ names: acc.names, defs: [ ... acc.defs, ... definition( acc, kind, tname( acc, kind ) ) ], fields: acc.fields }
+	}
+
+	definition( acc: $bog_wire_self_emit_types, kind: $bog_wire_self_check_kind, name: text ) {
+		return kind.kind == "list" || kind.kind == "maybe" ? [ "static const wire_type {name} = \{ {wkind( kind.kind )}, &{tname( acc, kind.kids.at( 0 ) )}, 0, NULL \};" ]
+			: kind.kind == "dict" ? [
+				"static const wire_type* const {name}_fields[] = \{ &{tname( acc, kind.kids.at( 0 ) )} \};",
+				"static const wire_type {name} = \{ WIRE_DICT, &{tname( acc, kind.kids.at( 1 ) )}, 1, {name}_fields \};",
+			]
+			: kind.kind == "record" ? [
+				"static const wire_type* const {name}_fields[] = \{ {refs( acc, acc.fields.get( kind.name ) ?? [], 0 ).join( ", " )} \};",
+				"static const wire_type {name} = \{ WIRE_RECORD, NULL, {( acc.fields.get( kind.name ) ?? [] ).size}, {name}_fields \};",
+			]
+			: [ "static const wire_type {name} = \{ {wkind( kind.kind )}, NULL, 0, NULL \};" ]
+	}
+
+	kinds_of( p: $bog_wire_self_emit_part ) {
+		return p.kinds
+	}
+
+	protos_of( p: $bog_wire_self_emit_part ) {
+		return p.protos
+	}
+
+	descs_of( p: $bog_wire_self_emit_part ) {
+		return p.descs
+	}
+
+	bodies_of( p: $bog_wire_self_emit_part ) {
+		return p.bodies
+	}
+
+	joined_kinds( acc: list $bog_wire_self_check_kind, more: list $bog_wire_self_check_kind ) {
+		return [ ... acc, ... more ]
+	}
+
+	glued( acc: list text, more: list text ) {
+		return [ ... acc, ... more ]
+	}
+
+	spaced( body: text ) {
+		return [ body, "" ]
+	}
+
+	bare( name: text ) {
+		return name.slice( 1, name.size )
+	}
+
+	ends( path: text, suffix: text ) {
+		return path.size >= suffix.size && path.slice( path.size - suffix.size, path.size ) == suffix
+	}
+
+	buf_rows( kids: list $bog_wire_self_parse_node, kinds: list text, outs: list text, buf: text, at: int, value: int ): list text {
+		return at >= kids.size ? []
+			: kinds.at( at ) == "chunk" ? [ "wire_buf_lit( &{buf}, {literal_args( chunk( kids.at( at ).value ) )} );", ... buf_rows( kids, kinds, outs, buf, at + 1, value ) ]
+			: kinds.at( at ) == "text" ? [ "wire_buf_text( &{buf}, {outs.at( value )} );", ... buf_rows( kids, kinds, outs, buf, at + 1, value + 1 ) ]
+			: [ "wire_buf_{kinds.at( at )}( &{buf}, {outs.at( value )}.{field( kinds.at( at ) )} );", ... buf_rows( kids, kinds, outs, buf, at + 1, value + 1 ) ]
+	}
+
+	literal_args( lit: $bog_wire_self_emit_lit ) {
+		return "\"{lit.c}\", {lit.bytes}"
+	}
+
+	literal( lit: $bog_wire_self_emit_lit ) {
+		return "wire_text_lit( {literal_args( lit )} )"
+	}
+
+	cstr( raw: text ) {
+		return "\"{raw.chars.fold( raw_step, $bog_wire_self_emit_lit{ c: "", bytes: 0, escape: false } ).c}\""
+	}
+
+	chunk( json: text ) {
+		return json.slice( 1, json.size - 1 ).chars.fold( json_step, $bog_wire_self_emit_lit{ c: "", bytes: 0, escape: false } )
+	}
+
+	raw_step( acc: $bog_wire_self_emit_lit, char: text ) {
+		return $bog_wire_self_emit_lit{ c: "{acc.c}{c_char( char )}", bytes: acc.bytes + char_bytes( char ), escape: false }
+	}
+
+	json_step( acc: $bog_wire_self_emit_lit, char: text ) {
+		return acc.escape ? raw_step( acc, unescape( char ) )
+			: char == "\\" ? $bog_wire_self_emit_lit{ c: acc.c, bytes: acc.bytes, escape: true }
+			: raw_step( acc, char )
+	}
+
+	unescape( char: text ) {
+		return char == "n" ? "\n" : char == "r" ? "\r" : char == "t" ? "\t" : char
+	}
+
+	safe( char: text ) {
+		return " !#$%&'()*+,-./0123456789:;<=>@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]^_`abcdefghijklmnopqrstuvwxyz\{|\}~".find( char ) != none
+	}
+
+	ascii( char: text ) {
+		return safe( char ) || char == "\"" || char == "\\" || char == "?" || char == "\n" || char == "\r" || char == "\t"
+	}
+
+	char_bytes( char: text ) {
+		return ascii( char ) ? 1 : point( char ) < 2048 ? 2 : 3
+	}
+
+	octal( byte: int ) {
+		return "\\{byte / 64}{byte / 8 % 8}{byte % 8}"
+	}
+
+	c_char( char: text ) {
+		return safe( char ) ? char
+			: char == "\n" ? "\\012"
+			: char == "\r" ? "\\015"
+			: char == "\t" ? "\\011"
+			: char == "\"" ? "\\042"
+			: char == "\\" ? "\\134"
+			: char == "?" ? "\\077"
+			: point( char ) < 0 ? fail( "Can't put {char} into C text" )
+			: point( char ) < 2048 ? "{octal( 192 + point( char ) / 64 )}{octal( 128 + point( char ) % 64 )}"
+			: "{octal( 224 + point( char ) / 4096 )}{octal( 128 + point( char ) / 64 % 64 )}{octal( 128 + point( char ) % 64 )}"
+	}
+
+	offset( table: text, base: int, char: text, rest: int ) {
+		return table.find( char ) == none ? rest : base + ( table.find( char ) ?? 0 )
+	}
+
+	point( char: text ) {
+		return offset( " ¡¢£¤¥¦§¨©ª«¬ ®¯°±²³´µ¶·¸¹º»¼½¾¿ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖ×ØÙÚÛÜÝÞßàáâãäåæçèéêëìíîïðñòóôõö÷øùúûüýþÿĀāĂăĄąĆćĈĉĊċČčĎďĐđĒēĔĕĖėĘęĚěĜĝĞğĠġĢģĤĥĦħĨĩĪīĬĭĮįİıĲĳĴĵĶķĸĹĺĻļĽľĿŀŁłŃńŅņŇňŉŊŋŌōŎŏŐőŒœŔŕŖŗŘřŚśŜŝŞşŠšŢţŤťŦŧŨũŪūŬŭŮůŰűŲųŴŵŶŷŸŹźŻżŽžſƀƁƂƃƄƅƆƇƈƉƊƋƌƍƎƏƐƑƒƓƔƕƖƗƘƙƚƛƜƝƞƟƠơƢƣƤƥƦƧƨƩƪƫƬƭƮƯưƱƲƳƴƵƶƷƸƹƺƻƼƽƾƿǀǁǂǃǄǅǆǇǈǉǊǋǌǍǎǏǐǑǒǓǔǕǖǗǘǙǚǛǜǝǞǟǠǡǢǣǤǥǦǧǨǩǪǫǬǭǮǯǰǱǲǳǴǵǶǷǸǹǺǻǼǽǾǿȀȁȂȃȄȅȆȇȈȉȊȋȌȍȎȏȐȑȒȓȔȕȖȗȘșȚțȜȝȞȟȠȡȢȣȤȥȦȧȨȩȪȫȬȭȮȯȰȱȲȳȴȵȶȷȸȹȺȻȼȽȾȿɀɁɂɃɄɅɆɇɈɉɊɋɌɍɎɏɐɑɒɓɔɕɖɗɘəɚɛɜɝɞɟɠɡɢɣɤɥɦɧɨɩɪɫɬɭɮɯɰɱɲɳɴɵɶɷɸɹɺɻɼɽɾɿʀʁʂʃʄʅʆʇʈʉʊʋʌʍʎʏʐʑʒʓʔʕʖʗʘʙʚʛʜʝʞʟʠʡʢʣʤʥʦʧʨʩʪʫʬʭʮʯʰʱʲʳʴʵʶʷʸʹʺʻʼʽʾʿˀˁ˂˃˄˅ˆˇˈˉˊˋˌˍˎˏːˑ˒˓˔˕˖˗˘˙˚˛˜˝˞˟ˠˡˢˣˤ˥˦˧˨˩˪˫ˬ˭ˮ˯˰˱˲˳˴˵˶˷˸˹˺˻˼˽˾˿̴̵̶̷̸̡̢̧̨̛̖̗̘̙̜̝̞̟̠̣̤̥̦̩̪̫̬̭̮̯̰̱̲̳̹̺̻̼͇͈͉͍͎̀́̂̃̄̅̆̇̈̉̊̋̌̍̎̏̐̑̒̓̔̽̾̿̀́͂̓̈́͆͊͋͌̕̚ͅ͏͓͔͕͖͙͚͐͑͒͗͛ͣͤͥͦͧͨͩͪͫͬͭͮͯ͘͜͟͢͝͞͠͡ͰͱͲͳʹ͵Ͷͷ͸͹ͺͻͼͽ;Ϳ΀΁΂΃΄΅Ά·ΈΉΊ΋Ό΍ΎΏΐΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡ΢ΣΤΥΦΧΨΩΪΫάέήίΰαβγδεζηθικλμνξοπρςστυφχψωϊϋόύώϏϐϑϒϓϔϕϖϗϘϙϚϛϜϝϞϟϠϡϢϣϤϥϦϧϨϩϪϫϬϭϮϯϰϱϲϳϴϵ϶ϷϸϹϺϻϼϽϾϿЀЁЂЃЄЅІЇЈЉЊЋЌЍЎЏАБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдежзийклмнопрстуфхцчшщъыьэюяѐёђѓєѕіїјљњћќѝўџѠѡѢѣѤѥѦѧѨѩѪѫѬѭѮѯѰѱѲѳѴѵѶѷѸѹѺѻѼѽѾѿҀҁ҂҃҄҅҆҇҈҉ҊҋҌҍҎҏҐґҒғҔҕҖҗҘҙҚқҜҝҞҟҠҡҢңҤҥҦҧҨҩҪҫҬҭҮүҰұҲҳҴҵҶҷҸҹҺһҼҽҾҿӀӁӂӃӄӅӆӇӈӉӊӋӌӍӎӏӐӑӒӓӔӕӖӗӘәӚӛӜӝӞӟӠӡӢӣӤӥӦӧӨөӪӫӬӭӮӯӰӱӲӳӴӵӶӷӸӹӺӻӼӽӾӿ", 160, char, offset( "                ‐‑‒–—―‖‗‘’‚‛“”„‟†‡•‣․‥…‧        ‰‱′″‴‵‶‷‸‹›※‼‽‾‿⁀⁁⁂⁃⁄⁅⁆⁇⁈⁉⁊⁋⁌⁍⁎⁏⁐⁑⁒⁓⁔⁕⁖⁗⁘⁙⁚⁛⁜⁝⁞                 ", 8192, char, offset( "←↑→↓↔↕↖↗↘↙↚↛↜↝↞↟↠↡↢↣↤↥↦↧↨↩↪↫↬↭↮↯↰↱↲↳↴↵↶↷↸↹↺↻↼↽↾↿⇀⇁⇂⇃⇄⇅⇆⇇⇈⇉⇊⇋⇌⇍⇎⇏⇐⇑⇒⇓⇔⇕⇖⇗⇘⇙⇚⇛⇜⇝⇞⇟⇠⇡⇢⇣⇤⇥⇦⇧⇨⇩⇪⇫⇬⇭⇮⇯⇰⇱⇲⇳⇴⇵⇶⇷⇸⇹⇺⇻⇼⇽⇾⇿", 8592, char, -1 ) ) )
+	}
+
+}
