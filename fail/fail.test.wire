@@ -52,6 +52,24 @@ object $bog_wire_fail_test {
 		return items.map( problem ).fold( reported, [] )
 	}
 
+	ring(): int {
+		return round + 1
+	}
+
+	round(): int {
+		return ring
+	}
+
+	ring_reason() {
+		return failed( ring ) ?? "ok"
+	}
+
+	action cycle_is_an_error() {
+		assert( failed( ring ) == "Cyclic dependency" )
+		assert( failed( round ) == "Cyclic dependency" )
+		assert( ring_reason == "Cyclic dependency" )
+	}
+
 	action every_failure_is_collected() {
 		assert( problems( [ 1, -2, 3, -4 ] ) == [ "negative -2", "negative -4" ] )
 		assert( problems( [ 1, 2 ] ) == [] )

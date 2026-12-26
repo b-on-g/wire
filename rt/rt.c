@@ -1729,7 +1729,7 @@ static void calc( wire_id id, const wire_val* next ) {
 static void refresh( wire_id id ) {
 	wire_node* node = get( id );
 	if( !node ) return;
-	if( node->busy ) fail( "cyclic dependency" );
+	if( node->busy ) wire_fail( wire_text_lit( "Cyclic dependency", 17 ), node->member ? node->member->name : "?" );
 
 	if( node->state == DOUBT ) {
 		for( int i = 0; i < node->pubs.len; ++i ) {
