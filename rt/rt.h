@@ -58,10 +58,12 @@ typedef struct {
 	int64_t len;
 	wire_val* items;
 	wire_store* store;
+	uint64_t hash;
 } wire_list;
 
 typedef struct {
 	wire_box head;
+	uint64_t hash;
 	wire_val fields[];
 } wire_record;
 

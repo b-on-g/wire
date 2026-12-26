@@ -1107,9 +1107,10 @@ static uint64_t hash_of( const wire_type* type, wire_val value ) {
 
 		case WIRE_LIST: {
 			wire_list* list = ( wire_list* ) value.box;
+			if( list->hash ) return list->hash;
 			uint64_t hash = ( uint64_t ) list->len;
 			for( int64_t i = 0; i < list->len; ++i ) hash = mix( hash, hash_of( type->item, list->items[ i ] ) );
-			return hash;
+			return list->hash = hash | 1;
 		}
 
 		case WIRE_MAYBE: {
@@ -1124,9 +1125,10 @@ static uint64_t hash_of( const wire_type* type, wire_val value ) {
 
 		case WIRE_RECORD: {
 			wire_record* record = ( wire_record* ) value.box;
+			if( record->hash ) return record->hash;
 			uint64_t hash = ( uint64_t ) type->fields;
 			for( int i = 0; i < type->fields; ++i ) hash = mix( hash, hash_of( type->field_types[ i ], record->fields[ i ] ) );
-			return hash;
+			return record->hash = hash | 1;
 		}
 
 	}
