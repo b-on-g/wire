@@ -27,7 +27,8 @@ struct wire_type {
 };
 
 typedef struct wire_box {
-	int64_t rc;
+	int32_t rc;
+	uint32_t size;
 	const wire_type* type;
 } wire_box;
 
@@ -144,6 +145,9 @@ typedef struct {
 
 extern int64_t wire_live;
 extern int wire_failures;
+
+void* wire_pool_alloc( size_t size );
+void wire_pool_free( void* block, size_t size );
 
 void wire_retain( const wire_type* type, wire_val value );
 void wire_release( const wire_type* type, wire_val value );

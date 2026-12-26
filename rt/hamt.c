@@ -18,12 +18,12 @@ static bool collision( const wire_hamt* node ) {
 	return node->data == 0 && node->count > 0;
 }
 
+static size_t size( int32_t count, int32_t nodes ) {
+	return sizeof( wire_hamt ) + sizeof( wire_hamt_entry ) * count + sizeof( wire_hamt* ) * nodes;
+}
+
 static wire_hamt* alloc( int32_t count, int32_t nodes ) {
-	wire_hamt* node = malloc( sizeof( wire_hamt ) + sizeof( wire_hamt_entry ) * count + sizeof( wire_hamt* ) * nodes );
-	if( !node ) {
-		fprintf( stderr, "$bog_wire: out of memory\n" );
-		abort();
-	}
+	wire_hamt* node = wire_pool_alloc( size( count, nodes ) );
 	wire_live += 1;
 	node->rc = 1;
 	node->data = 0;
@@ -53,7 +53,7 @@ void wire_hamt_release( const wire_type* type, wire_hamt* node ) {
 	wire_hamt** kids = kids_of( node );
 	for( int32_t i = 0; i < node->nodes; ++i ) wire_hamt_release( type, kids[ i ] );
 
-	free( node );
+	wire_pool_free( node, size( node->count, node->nodes ) );
 	wire_live -= 1;
 }
 

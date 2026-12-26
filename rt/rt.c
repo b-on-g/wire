@@ -47,16 +47,88 @@ static void* grow( void* data, size_t size ) {
 	return next;
 }
 
+enum { POOL_STEP = 16, POOL_MAX = 512, POOL_CHUNK = 1 << 18 };
+
+static struct {
+	void* free[ POOL_MAX / POOL_STEP + 1 ];
+	char* chunk;
+	size_t left;
+} pool;
+
+void* wire_pool_alloc( size_t size ) {
+	if( size > POOL_MAX ) {
+		void* block = malloc( size );
+		if( !block ) fail( "out of memory" );
+		return block;
+	}
+
+	size_t index = ( size + POOL_STEP - 1 ) / POOL_STEP;
+	void* block = pool.free[ index ];
+	if( block ) {
+		pool.free[ index ] = *( void** ) block;
+		return block;
+	}
+
+	size_t bytes = index * POOL_STEP;
+	if( pool.left < bytes ) {
+		pool.chunk = malloc( POOL_CHUNK );
+		if( !pool.chunk ) fail( "out of memory" );
+		pool.left = POOL_CHUNK;
+	}
+	block = pool.chunk;
+	pool.chunk += bytes;
+	pool.left -= bytes;
+	return block;
+}
+
+void wire_pool_free( void* block, size_t size ) {
+	if( !block ) return;
+	if( size > POOL_MAX ) {
+		free( block );
+		return;
+	}
+	size_t index = ( size + POOL_STEP - 1 ) / POOL_STEP;
+	*( void** ) block = pool.free[ index ];
+	pool.free[ index ] = block;
+}
+
+static void* pool_grow( void* block, size_t old, size_t size ) {
+	if( old > POOL_MAX && size > POOL_MAX ) {
+		void* next = realloc( block, size );
+		if( !next ) fail( "out of memory" );
+		return next;
+	}
+	if( ( old + POOL_STEP - 1 ) / POOL_STEP == ( size + POOL_STEP - 1 ) / POOL_STEP ) return block;
+	void* next = wire_pool_alloc( size );
+	if( block ) memcpy( next, block, old < size ? old : size );
+	wire_pool_free( block, old );
+	return next;
+}
+
 static void* box_alloc( size_t size ) {
-	void* box = calloc( 1, size );
-	if( !box ) fail( "out of memory" );
+	void* box = wire_pool_alloc( size );
+	memset( box, 0, size );
 	wire_live += 1;
 	return box;
 }
 
-static void box_free( void* box ) {
+static void box_free( void* box, size_t size ) {
 	wire_live -= 1;
-	free( box );
+	wire_pool_free( box, size );
+}
+
+static void* value_alloc( size_t size, const wire_type* type ) {
+	wire_box* box = box_alloc( size );
+	box->rc = 1;
+	box->size = ( uint32_t ) size;
+	box->type = type;
+	return box;
+}
+
+static void* value_grow( void* value, size_t size ) {
+	wire_box* box = pool_grow( value, ( ( wire_box* ) value )->size, size );
+	box->size = ( uint32_t ) size;
+	return box;
 }
 
 static bool dict_eq( const wire_type* type, wire_val left, wire_val right );
@@ -114,7 +186,7 @@ void wire_release( const wire_type* type, wire_val value ) {
 			break;
 	}
 
-	box_free( value.box );
+	box_free( value.box, value.box->size );
 }
 
 typedef struct {
@@ -202,9 +274,7 @@ bool wire_eq( const wire_type* type, wire_val left, wire_val right ) {
 }
 
 static wire_text* text_new( int64_t len ) {
-	wire_text* text = box_alloc( sizeof( wire_text ) + len + 1 );
-	text->head.rc = 1;
-	text->head.type = &text_type;
+	wire_text* text = value_alloc( sizeof( wire_text ) + len + 1, &text_type );
 	text->len = len;
 	return text;
 }
@@ -351,21 +421,12 @@ wire_val wire_text_split( const wire_type* type, wire_val text, wire_val separat
 	return wire_list_end( &builder );
 }
 
-static char* text_cstr( wire_text* text ) {
-	char* raw = grow( NULL, text->len + 1 );
-	memcpy( raw, text->bytes, text->len );
-	raw[ text->len ] = 0;
-	return raw;
-}
-
 wire_val wire_text_int( const wire_type* type, wire_val text ) {
 	wire_text* own = ( wire_text* ) text.box;
 	if( !own->len || blank( own->bytes[ 0 ] ) ) return ( wire_val ){ .box = NULL };
-	char* raw = text_cstr( own );
 	char* end = NULL;
-	long long value = strtoll( raw, &end, 10 );
-	bool whole = *end == 0;
-	free( raw );
+	long long value = strtoll( own->bytes, &end, 10 );
+	bool whole = end == own->bytes + own->len;
 	if( !whole ) return ( wire_val ){ .box = NULL };
 	return wire_some_new( type, ( wire_val ){ .i = value } );
 }
@@ -373,11 +434,9 @@ wire_val wire_text_int( const wire_type* type, wire_val text ) {
 wire_val wire_text_float( const wire_type* type, wire_val text ) {
 	wire_text* own = ( wire_text* ) text.box;
 	if( !own->len || blank( own->bytes[ 0 ] ) ) return ( wire_val ){ .box = NULL };
-	char* raw = text_cstr( own );
 	char* end = NULL;
-	double value = strtod( raw, &end );
-	bool whole = *end == 0;
-	free( raw );
+	double value = strtod( own->bytes, &end );
+	bool whole = end == own->bytes + own->len;
 	if( !whole ) return ( wire_val ){ .box = NULL };
 	return wire_some_new( type, ( wire_val ){ .f = value } );
 }
@@ -422,17 +481,13 @@ wire_val wire_buf_done( wire_buf* buf ) {
 
 wire_val wire_some_new( const wire_type* type, wire_val inner ) {
 	wire_retain( type->item, inner );
-	wire_some* some = box_alloc( sizeof( wire_some ) );
-	some->head.rc = 1;
-	some->head.type = type;
+	wire_some* some = value_alloc( sizeof( wire_some ), type );
 	some->value = inner;
 	return wire_keep( type, ( wire_val ){ .box = &some->head } );
 }
 
 wire_val wire_record_new( const wire_type* type, const wire_val* fields ) {
-	wire_record* record = box_alloc( sizeof( wire_record ) + sizeof( wire_val ) * type->fields );
-	record->head.rc = 1;
-	record->head.type = type;
+	wire_record* record = value_alloc( sizeof( wire_record ) + sizeof( wire_val ) * type->fields, type );
 	for( int i = 0; i < type->fields; ++i ) {
 		wire_retain( type->field_types[ i ], fields[ i ] );
 		record->fields[ i ] = fields[ i ];
@@ -446,9 +501,7 @@ wire_val wire_record_get( wire_val record, int index ) {
 }
 
 void wire_list_begin_cap( wire_list_builder* builder, const wire_type* type, int64_t cap ) {
-	wire_list* list = box_alloc( sizeof( wire_list ) + sizeof( wire_val ) * cap );
-	list->head.rc = 1;
-	list->head.type = type;
+	wire_list* list = value_alloc( sizeof( wire_list ) + sizeof( wire_val ) * cap, type );
 	*builder = ( wire_list_builder ){ type, hold( type, ( wire_val ){ .box = &list->head }, NULL ), cap };
 }
 
@@ -463,7 +516,7 @@ void wire_list_run( wire_list_builder* builder, wire_val list, int64_t from, int
 	int64_t count = to - from;
 	if( out->len + count > builder->cap ) {
 		while( out->len + count > builder->cap ) builder->cap = builder->cap * 2;
-		out = grow( out, sizeof( wire_list ) + sizeof( wire_val ) * builder->cap );
+		out = value_grow( out, sizeof( wire_list ) + sizeof( wire_val ) * builder->cap );
 		scope.items[ builder->slot ].value.box = &out->head;
 	}
 	memcpy( out->items + out->len, own->items + from, sizeof( wire_val ) * count );
@@ -505,7 +558,7 @@ void wire_list_add( wire_list_builder* builder, wire_val item ) {
 	wire_list* list = ( wire_list* ) scope.items[ builder->slot ].value.box;
 	if( list->len == builder->cap ) {
 		builder->cap = builder->cap * 2;
-		list = grow( list, sizeof( wire_list ) + sizeof( wire_val ) * builder->cap );
+		list = value_grow( list, sizeof( wire_list ) + sizeof( wire_val ) * builder->cap );
 		scope.items[ builder->slot ].value.box = &list->head;
 	}
 	wire_retain( builder->type->item, item );
@@ -517,7 +570,7 @@ void wire_list_add_all( wire_list_builder* builder, wire_val list ) {
 	wire_list* out = ( wire_list* ) scope.items[ builder->slot ].value.box;
 	if( out->len + own->len > builder->cap ) {
 		while( out->len + own->len > builder->cap ) builder->cap = builder->cap * 2;
-		out = grow( out, sizeof( wire_list ) + sizeof( wire_val ) * builder->cap );
+		out = value_grow( out, sizeof( wire_list ) + sizeof( wire_val ) * builder->cap );
 		scope.items[ builder->slot ].value.box = &out->head;
 	}
 	memcpy( out->items + out->len, own->items, sizeof( wire_val ) * own->len );
@@ -984,9 +1037,7 @@ static uint64_t dict_pair_hash( const wire_type* type, uint64_t key_hash, wire_v
 }
 
 static wire_val dict_box( const wire_type* type, wire_hamt* root, int64_t len, uint64_t sum ) {
-	wire_dict* dict = box_alloc( sizeof( wire_dict ) );
-	dict->head.rc = 1;
-	dict->head.type = type;
+	wire_dict* dict = value_alloc( sizeof( wire_dict ), type );
 	dict->len = len;
 	dict->sum = sum;
 	dict->root = root;
@@ -1882,7 +1933,7 @@ bool wire_respond( int64_t index, int64_t status, wire_val body ) {
 
 void wire_sync( void ) {
 	reap();
-	for( int i = 0; i < rt.garbage_len; ++i ) box_free( rt.garbage[ i ] );
+	for( int i = 0; i < rt.garbage_len; ++i ) box_free( rt.garbage[ i ], sizeof( wire_obj ) );
 	rt.garbage_len = 0;
 }
 
