@@ -38,7 +38,7 @@ module.exports = grammar({
 		),
 
 		field_declaration: $ => seq(
-			field( 'name', $.identifier ),
+			field( 'name', $._name ),
 			':',
 			field( 'type', $._type ),
 		),
@@ -53,14 +53,14 @@ module.exports = grammar({
 
 		action_definition: $ => seq(
 			'action',
-			field( 'name', $.identifier ),
+			field( 'name', $._name ),
 			field( 'parameters', $.parameters ),
 			field( 'body', $.block ),
 		),
 
 		method_definition: $ => seq(
 			optional( $.solid ),
-			field( 'name', $.identifier ),
+			field( 'name', $._name ),
 			optional( field( 'parameters', $.parameters ) ),
 			optional( seq( ':', field( 'type', $._type ) ) ),
 			'{',
@@ -71,7 +71,7 @@ module.exports = grammar({
 		solid: $ => 'solid',
 
 		property_declaration: $ => seq(
-			field( 'name', $.identifier ),
+			field( 'name', $._name ),
 			':',
 			field( 'type', $._type ),
 		),
@@ -79,7 +79,7 @@ module.exports = grammar({
 		parameters: $ => seq( '(', comma( $.parameter ), ')' ),
 
 		parameter: $ => seq(
-			field( 'name', $.identifier ),
+			field( 'name', $._name ),
 			optional( alias( '?', $.next_marker ) ),
 			':',
 			field( 'type', $._type ),
@@ -132,7 +132,7 @@ module.exports = grammar({
 			$.none,
 			$.self,
 			$.fqn,
-			$.identifier,
+			$._value_name,
 		),
 
 		ternary_expression: $ => prec.right( PREC.ternary, seq(
@@ -181,7 +181,7 @@ module.exports = grammar({
 		member_expression: $ => prec( PREC.postfix, seq(
 			field( 'object', $._expression ),
 			choice( '.', '?.' ),
-			field( 'property', $.identifier ),
+			field( 'property', $._name ),
 		) ),
 
 		parenthesized_expression: $ => seq( '(', $._expression, ')' ),
@@ -195,11 +195,11 @@ module.exports = grammar({
 
 		_entry: $ => choice( $.binding, $.field_entry, $.shorthand_entry ),
 
-		binding: $ => seq( field( 'name', $.identifier ), '<=', field( 'value', $._expression ) ),
+		binding: $ => seq( field( 'name', $._name ), '<=', field( 'value', $._expression ) ),
 
-		field_entry: $ => seq( field( 'name', $.identifier ), ':', field( 'value', $._expression ) ),
+		field_entry: $ => seq( field( 'name', $._name ), ':', field( 'value', $._expression ) ),
 
-		shorthand_entry: $ => field( 'name', $.identifier ),
+		shorthand_entry: $ => field( 'name', $._value_name ),
 
 		list: $ => seq( '[', comma( choice( $._expression, $.spread ) ), ']' ),
 
@@ -243,6 +243,10 @@ module.exports = grammar({
 		self: $ => 'self',
 
 		fqn: $ => /\$[A-Za-z0-9_]+/,
+
+		_name: $ => choice( $.identifier, alias( choice( 'type', 'object', 'action', 'solid', 'return', 'if', 'else', 'true', 'false', 'none', 'self', 'int', 'float', 'bool', 'text', 'list', 'dict' ), $.identifier ) ),
+
+		_value_name: $ => choice( $.identifier, alias( choice( 'type', 'object', 'action', 'solid', 'int', 'float', 'bool', 'text', 'list', 'dict' ), $.identifier ) ),
 
 		identifier: $ => /[A-Za-z_][A-Za-z0-9_]*/,
 

@@ -100,3 +100,88 @@ object $bog_wire_demo {
                 (arguments
                   (identifier)))
               (number))))))))
+
+================================================================================
+Keywords as names
+================================================================================
+
+type $bog_wire_demo_node {
+	type: text
+	kids: list $bog_wire_demo_node
+}
+
+object $bog_wire_demo {
+
+	solid: text
+
+	action action( type: int, text: text ) {
+		solid( type )
+		fail( "{text}" )
+	}
+
+	if( node: $bog_wire_demo_node ) {
+		return failed( node.type ) ?? $bog_wire_demo_node{ type: text, kids: [] }
+	}
+
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (type_declaration
+    (fqn)
+    (field_declaration
+      (identifier)
+      (primitive_type))
+    (field_declaration
+      (identifier)
+      (list_type
+        (type_reference))))
+  (object_declaration
+    (fqn)
+    (property_declaration
+      (identifier)
+      (primitive_type))
+    (action_definition
+      (identifier)
+      (parameters
+        (parameter
+          (identifier)
+          (primitive_type))
+        (parameter
+          (identifier)
+          (primitive_type)))
+      (block
+        (call_expression
+          (identifier)
+          (arguments
+            (identifier)))
+        (call_expression
+          (identifier)
+          (arguments
+            (string
+              (interpolation
+                (identifier)))))))
+    (method_definition
+      (identifier)
+      (parameters
+        (parameter
+          (identifier)
+          (type_reference)))
+      (return_statement
+        (binary_expression
+          (call_expression
+            (identifier)
+            (arguments
+              (member_expression
+                (identifier)
+                (identifier))))
+          (make_expression
+            (fqn)
+            (entries
+              (field_entry
+                (identifier)
+                (identifier))
+              (field_entry
+                (identifier)
+                (list)))))))))

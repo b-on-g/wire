@@ -102,7 +102,7 @@
 
 ((call_expression
 	function: (identifier) @function.builtin)
-	(#match? @function.builtin "^(print|after|assert|stdin|file|write|exec|serve|respond|request_[a-z_]+)$"))
+	(#match? @function.builtin "^(print|after|assert|fail|failed|stdin|file|write|exec|serve|respond|request_[a-z_]+)$"))
 
 (self) @variable.special
 
