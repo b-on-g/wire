@@ -1,0 +1,80 @@
+object $bog_wire_fail_test {
+
+	solid limit( next?: int ) {
+		return next ?? -1
+	}
+
+	solid log( next?: list text ) {
+		return next ?? []
+	}
+
+	checked( n: int ) {
+		return n >= 0 ? n : fail( "negative {n}" )
+	}
+
+	value() {
+		return checked( limit )
+	}
+
+	label() {
+		return "v={value}"
+	}
+
+	status() {
+		return failed( label ) ?? "ok"
+	}
+
+	strict( acc: int, item: int ): int {
+		return item < 0 ? fail( "bad {item}" ) : acc + item
+	}
+
+	action broken( word: text ) {
+		log( [ ... log, "a" ] )
+		fail( word )
+		log( [ ... log, "b" ] )
+	}
+
+	action outer( word: text ) {
+		log( [ ... log, "outer" ] )
+		broken( word )
+		log( [ ... log, "after" ] )
+	}
+
+	action memo_fails() {
+		assert( failed( checked( -1 ) ) == "negative -1" )
+		assert( failed( checked( 1 ) ) == none )
+		assert( checked( 2 ) == 2 )
+	}
+
+	action error_goes_to_all_readers() {
+		assert( failed( value ) == "negative -1" )
+		assert( failed( label ) == "negative -1" )
+		assert( status == "negative -1" )
+	}
+
+	action recovers_after_state_change() {
+		assert( status == "negative -1" )
+		limit( 5 )
+		assert( label == "v=5" )
+		assert( status == "ok" )
+		limit( -2 )
+		assert( status == "negative -2" )
+		assert( failed( label ) == "negative -2" )
+	}
+
+	action action_stops_at_fail() {
+		assert( failed( broken( "stop" ) ) == "stop" )
+		assert( log == [ "a" ] )
+		assert( failed( outer( "stop" ) ) == "stop" )
+		assert( log == [ "a", "outer", "a" ] )
+	}
+
+	action temporaries_are_freed() {
+		assert( failed( [ 1, 2, -3 ].map( checked ) ) == "negative -3" )
+		assert( failed( [ 1, -2, 3 ].fold( strict, 0 ) ) == "bad -2" )
+		assert( [ 1, 2, 3 ].fold( strict, 0 ) == 6 )
+		assert( failed( "x{checked( 1 )}{checked( -4 )}" ) == "negative -4" )
+		assert( failed( [ "k": checked( -5 ) ] ) == "negative -5" )
+	}
+
+}

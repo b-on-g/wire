@@ -3,7 +3,6 @@
 #include "hamt.h"
 
 #include <errno.h>
-#include <setjmp.h>
 
 #ifdef _WIN32
 #include <io.h>
@@ -19,13 +18,6 @@
 #include <unistd.h>
 #endif
 
-#ifdef _WIN32
-#define WIRE_SETJMP( buf ) setjmp( buf )
-#define WIRE_LONGJMP( buf, val ) longjmp( buf, val )
-#else
-#define WIRE_SETJMP( buf ) _setjmp( buf )
-#define WIRE_LONGJMP( buf, val ) _longjmp( buf, val )
-#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -834,11 +826,12 @@ wire_val wire_list_sort( const wire_type* type, wire_val list, wire_obj* owner, 
 
 wire_val wire_list_fold( const wire_type* type, wire_val list, wire_obj* owner, const wire_member* member, wire_val init ) {
 	wire_list* own = ( wire_list* ) list.box;
-	wire_val acc = init;
-	wire_retain( type, acc );
+	wire_retain( type, init );
+	int slot = hold( type, init, NULL );
 	int mark = scope.len;
 
 	for( int64_t i = 0; i < own->len; ++i ) {
+		wire_val acc = scope.items[ slot ].value;
 		wire_val keys[ 2 ] = { acc, own->items[ i ] };
 		wire_val next;
 		if( member->pure ) member->calc( owner, keys, NULL, &next );
@@ -846,10 +839,10 @@ wire_val wire_list_fold( const wire_type* type, wire_val list, wire_obj* owner, 
 		wire_retain( type, next );
 		scope_end( mark );
 		wire_release( type, acc );
-		acc = next;
+		scope.items[ slot ].value = next;
 	}
 
-	return wire_keep( type, acc );
+	return scope.items[ slot ].value;
 }
 
 wire_val wire_list_sum( wire_val list ) {
@@ -911,6 +904,7 @@ typedef struct {
 	bool waiting;
 	bool has_owner;
 	bool has_value;
+	bool failed;
 	wire_id owner;
 	wire_ids kids;
 	wire_ids pubs;
@@ -920,12 +914,9 @@ typedef struct {
 	wire_val* keys;
 	wire_val key;
 	wire_val value;
+	wire_val error;
+	const char* where;
 } wire_node;
-
-typedef struct wire_frame {
-	jmp_buf jump;
-	struct wire_frame* prev;
-} wire_frame;
 
 static const wire_id none = { UINT32_MAX, 0 };
 
@@ -940,6 +931,8 @@ static struct {
 	uint32_t free_cap;
 	wire_id current;
 	wire_frame* frame;
+	wire_val fault;
+	const char* fault_where;
 	wire_ids touched;
 	wire_ids orphans;
 	wire_ids spare;
@@ -1399,6 +1392,8 @@ static void destroy( wire_id id ) {
 	int map = node->map;
 	bool has_value = node->has_value;
 	wire_val value = node->value;
+	bool failed = node->failed;
+	wire_val error = node->error;
 
 	if( rt.free_len == rt.free_cap ) {
 		rt.free_cap = rt.free_cap * 2 + 64;
@@ -1436,6 +1431,7 @@ static void destroy( wire_id id ) {
 
 	if( kind == NODE_ATOM ) {
 		if( has_value ) wire_release( member->type, value );
+		if( failed ) wire_release( &text_type, error );
 		if( keys ) {
 			map_remove( obj, map, member, id, keys );
 			for( int i = 0; i < member->keys; ++i ) wire_release( member->key_types[ i ], keys[ i ] );
@@ -1480,6 +1476,8 @@ static void evict( wire_id id ) {
 	node->waiting = false;
 	if( node->has_value ) wire_release( node->member->type, node->value );
 	node->has_value = false;
+	if( node->failed ) wire_release( &text_type, node->error );
+	node->failed = false;
 }
 
 static void reap( void ) {
@@ -1518,6 +1516,52 @@ void wire_wait( void ) {
 	WIRE_LONGJMP( rt.frame->jump, 1 );
 }
 
+static _Noreturn void fault_raise( void ) {
+	if( !rt.frame ) {
+		fflush( stdout );
+		fprintf( stderr, "failed at %s: %.*s\n", rt.fault_where, ( int ) ( ( wire_text* ) rt.fault.box )->len, ( ( wire_text* ) rt.fault.box )->bytes );
+		exit( 1 );
+	}
+	WIRE_LONGJMP( rt.frame->jump, 2 );
+}
+
+_Noreturn void wire_fail( wire_val reason, const char* where ) {
+	wire_retain( &text_type, reason );
+	rt.fault = reason;
+	rt.fault_where = where;
+	fault_raise();
+}
+
+static uint64_t effect_now( void );
+
+static wire_val fault_take( void ) {
+	wire_val reason = rt.fault;
+	rt.fault = ( wire_val ){ .box = NULL };
+	return reason;
+}
+
+void wire_trap_begin( wire_trap* trap ) {
+	trap->scope = scope.len;
+	trap->path = effect_now();
+	trap->frame.prev = rt.frame;
+	rt.frame = &trap->frame;
+}
+
+void wire_trap_end( wire_trap* trap ) {
+	rt.frame = trap->frame.prev;
+}
+
+wire_val wire_trap_catch( wire_trap* trap, const wire_type* type ) {
+	rt.frame = trap->frame.prev;
+	scope_end( trap->scope );
+	wire_back( trap->path );
+	if( !rt.fault.box ) wire_wait();
+	wire_val reason = fault_take();
+	wire_val out = wire_some_new( type, reason );
+	wire_release( &text_type, reason );
+	return out;
+}
+
 static void calc( wire_id id, const wire_val* next ) {
 	wire_node* node = node_of( id );
 	wire_obj* obj = node->obj;
@@ -1543,7 +1587,25 @@ static void calc( wire_id id, const wire_val* next ) {
 		node = node_of( id );
 		node->busy = false;
 		node->state = FRESH;
-		node->waiting = true;
+		if( !rt.fault.box ) {
+			node->waiting = true;
+			return;
+		}
+		node->waiting = false;
+		wire_val reason = fault_take();
+		bool changed = !node->failed || !wire_eq( &text_type, node->error, reason );
+		if( node->failed ) wire_release( &text_type, node->error );
+		if( node->has_value ) wire_release( member->type, node->value );
+		node->has_value = false;
+		node->failed = true;
+		node->error = reason;
+		node->where = rt.fault_where;
+		release_kids( id, NULL );
+		if( changed ) {
+			node = node_of( id );
+			for( int i = 0; i < node->subs.len; ++i ) mark( ids_at( &node->subs )[ i ], STALE );
+		}
+		if( !put ) touch( id );
 		return;
 	}
 
@@ -1562,6 +1624,10 @@ static void calc( wire_id id, const wire_val* next ) {
 	node->busy = false;
 	node->state = FRESH;
 	node->waiting = false;
+	if( node->failed ) {
+		wire_release( &text_type, node->error );
+		node->failed = false;
+	}
 
 	bool changed = !node->has_value || !wire_eq( member->type, node->value, out );
 
@@ -1695,6 +1761,7 @@ wire_val wire_read( wire_obj* obj, const wire_member* member, const wire_val* ke
 
 	wire_node* node = node_of( id );
 	if( node->waiting ) wire_wait();
+	if( node->failed ) wire_fail( node->error, node->where );
 
 	wire_retain( member->type, node->value );
 	return wire_keep( member->type, node->value );
@@ -2248,6 +2315,10 @@ void wire_back( uint64_t path ) {
 	effects.path = path;
 }
 
+static uint64_t effect_now( void ) {
+	return effects.path;
+}
+
 bool wire_effect( uint32_t place ) {
 	uint64_t path = effects.path;
 	uint32_t rep = effect_rep( place );
@@ -2407,10 +2478,24 @@ static bool attempt( wire_task* task ) {
 		rt.frame = frame.prev;
 		rt.current = current;
 		scope_end( mark_scope );
-		task->done = effects.done;
-		task->len = effects.len;
-		task->cap = effects.cap;
-		return false;
+		if( !rt.fault.box ) {
+			task->done = effects.done;
+			task->len = effects.len;
+			task->cap = effects.cap;
+			return false;
+		}
+		wire_val reason = fault_take();
+		wire_text* text = ( wire_text* ) reason.box;
+		wire_failures += 1;
+		fflush( stdout );
+		fprintf( stderr, "failed at %s: %.*s\n", rt.fault_where, ( int ) text->len, text->bytes );
+		wire_release( &text_type, reason );
+		free( effects.done );
+		effects.done = NULL;
+		effects.len = 0;
+		effects.cap = 0;
+		effects.prior = 0;
+		return true;
 	}
 
 	task->action( task->obj, NULL );

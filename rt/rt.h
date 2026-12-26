@@ -1,8 +1,22 @@
 #pragma once
 
+#include <setjmp.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+
+#ifdef _WIN32
+#define WIRE_SETJMP( buf ) setjmp( buf )
+#define WIRE_LONGJMP( buf, val ) longjmp( buf, val )
+#else
+#define WIRE_SETJMP( buf ) _setjmp( buf )
+#define WIRE_LONGJMP( buf, val ) _longjmp( buf, val )
+#endif
+
+typedef struct wire_frame {
+	jmp_buf jump;
+	struct wire_frame* prev;
+} wire_frame;
 
 typedef enum {
 	WIRE_VOID,
@@ -168,6 +182,17 @@ wire_val wire_file( wire_val path );
 bool wire_write( wire_val path, wire_val text );
 int64_t wire_exec( wire_val command, wire_val args );
 void wire_wait( void );
+
+typedef struct {
+	wire_frame frame;
+	int scope;
+	uint64_t path;
+} wire_trap;
+
+_Noreturn void wire_fail( wire_val reason, const char* where );
+void wire_trap_begin( wire_trap* trap );
+void wire_trap_end( wire_trap* trap );
+wire_val wire_trap_catch( wire_trap* trap, const wire_type* type );
 wire_val wire_stdin( int64_t index );
 wire_val wire_request_method( int64_t index );
 wire_val wire_request_path( int64_t index );

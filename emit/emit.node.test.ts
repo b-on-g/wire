@@ -215,6 +215,47 @@ namespace $ {
 			} )
 		},
 
+		'uncaught fail stops the test with place and reason'() {
+			const result = build([{
+				uri: 'bog/wire/emit/case.test.wire',
+				text: [
+					'object $bog_wire_emit_case {',
+					'	solid count( next?: int ) { return next ?? 1 }',
+					'	checked() { return count > 3 ? fail( "too many {count}" ) : count }',
+					'	action wrong() {',
+					'		count( 5 )',
+					'		assert( checked == 5 )',
+					'		print( "unreached" )',
+					'	}',
+					'	action right() {',
+					'		assert( checked == 1 )',
+					'	}',
+					'}',
+				].join( '\n' ),
+			}])
+			$mol_assert_equal( result, {
+				status: 1,
+				stdout: 'fail $bog_wire_emit_case.wrong\nok $bog_wire_emit_case.right\n',
+				stderr: 'failed at bog/wire/emit/case.test.wire:3:33: too many 5\n',
+			} )
+		},
+
+		'uncaught fail in main exits with code 1'() {
+			const result = build([{
+				uri: 'bog/wire/emit/case.native.wire',
+				text: [
+					'object $bog_wire_emit_case {',
+					'	action main() {',
+					'		print( "start" )',
+					'		fail( "broken" )',
+					'		print( "unreached" )',
+					'	}',
+					'}',
+				].join( '\n' ),
+			}], 'native' )
+			$mol_assert_equal( result, { status: 1, stdout: 'start\n', stderr: 'failed at bog/wire/emit/case.native.wire:4:3: broken\n' } )
+		},
+
 		'values and objects are freed'() {
 			const result = build([{
 				uri: 'bog/wire/emit/case.test.wire',

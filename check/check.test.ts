@@ -271,6 +271,37 @@ namespace $ {
 			] )
 		},
 
+		'fail never returns and failed catches into text?'() {
+			$mol_assert_equal( errors(
+				'object $bog_wire_check_x {',
+				'	solid n( next?: int ) { return next ?? 0 }',
+				'	checked() { return n > 0 ? n : fail( "bad {n}" ) }',
+				'	sum() { return checked + 1 }',
+				'	reason() { return failed( sum ) ?? "" }',
+				'	step( acc: int, item: int ) { return item < 0 ? fail( "neg" ) : acc + item }',
+				'	total() { return [ 1, 2 ].fold( step, 0 ) }',
+				'	action stop( why: text ) {',
+				'		fail( why )',
+				'	}',
+				'	action run() {',
+				'		assert( failed( stop( "x" ) ) == "x" )',
+				'		failed( stop( "y" ) )',
+				'		assert( reason.size == 0 )',
+				'	}',
+				'	bad() { return fail( 1 ) }',
+				'	worse() { return failed( step ) }',
+				'	pure() { return failed( n ) }',
+				'	action noop() {',
+				'		failed( n )',
+				'	}',
+				'}',
+			), [
+				'Expected text, got int @16',
+				'Expected value, got $bog_wire_check_x.step @17',
+				'Statement must write state, call action or assert @20',
+			] )
+		},
+
 		'record may contain itself only through list, dict or maybe'() {
 			$mol_assert_equal( errors(
 				'type $bog_wire_check_node {',

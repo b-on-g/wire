@@ -531,6 +531,28 @@ namespace $ {
 				return ''
 			}
 
+			if( ref.kind === 'fail' ) {
+				const reason = this.expr( expr.args[0], ctx )
+				const where = cstr( `${ expr.callee.span.uri }:${ expr.callee.span.row }:${ expr.callee.span.col }` )
+				push( `wire_fail( ${ reason }, ${ where } );` )
+				push( `wire_val ${ out } = { .box = NULL };` )
+				return out
+			}
+
+			if( ref.kind === 'failed' ) {
+				const trap = this.temp()
+				push( `wire_val ${ out } = { .box = NULL };` )
+				push( `wire_trap ${ trap };` )
+				push( `wire_trap_begin( &${ trap } );` )
+				push( `if( WIRE_SETJMP( ${ trap }.frame.jump ) == 0 ) {` )
+				ctx.lines.push( ... this.block( ctx, ()=> {
+					this.expr( expr.args[0], ctx )
+					push( `wire_trap_end( &${ trap } );` )
+				} ) )
+				push( `} else ${ out } = wire_trap_catch( &${ trap }, ${ this.type( this.of( expr ) ) } );` )
+				return out
+			}
+
 			if( ref.kind === 'print' ) {
 				const value = this.expr( expr.args[0], ctx )
 				this.effect( ctx, ()=> push( `wire_print( ${ value } );` ) )

@@ -15,7 +15,7 @@ namespace $ {
 		| { kind: 'list', op: string }
 		| { kind: 'text', op: string }
 		| { kind: 'dict', op: string }
-		| { kind: 'assert' | 'print' | 'stdin' | 'file' | 'write' | 'exec' | 'serve' | 'respond' }
+		| { kind: 'assert' | 'print' | 'stdin' | 'file' | 'write' | 'exec' | 'serve' | 'respond' | 'fail' | 'failed' }
 		| { kind: 'request', field: 'method' | 'path' | 'body' }
 		| { kind: 'after', owner: string, member: string }
 		| { kind: 'invoke', owner: string, member: string, mode: 'read' | 'write' | 'action' }
@@ -91,7 +91,7 @@ namespace $ {
 
 	const prims = new Set([ 'int', 'float', 'bool', 'text' ])
 
-	const builtins = new Set([ 'assert', 'print', 'after', 'stdin', 'file', 'write', 'exec', 'serve', 'respond', 'request_method', 'request_path', 'request_body' ])
+	const builtins = new Set([ 'assert', 'print', 'after', 'fail', 'failed', 'stdin', 'file', 'write', 'exec', 'serve', 'respond', 'request_method', 'request_path', 'request_body' ])
 
 	export class $bog_wire_check {
 
@@ -270,7 +270,7 @@ namespace $ {
 				return !!callee && this.pure( callee ) && expr.args.every( arg => this.reads_params_only( arg ) )
 			}
 
-			if( ref && ![ 'param', 'field', 'list', 'text', 'dict' ].includes( ref.kind ) ) return false
+			if( ref && ![ 'param', 'field', 'list', 'text', 'dict', 'fail', 'failed' ].includes( ref.kind ) ) return false
 
 			switch( expr.kind ) {
 				case 'number': case 'bool': case 'none': case 'name': return true
@@ -554,6 +554,25 @@ namespace $ {
 			const callee = expr.callee
 
 			const builtin = callee.kind === 'name' && builtins.has( callee.name ) && !scope.params.has( callee.name ) && !this.member( scope.owner, callee.name )
+
+			if( builtin && callee.name === 'fail' ) {
+				if( expr.args.length !== 1 ) return this.fail( expr.span, 'fail takes one text' )
+				const reason = this.expr( expr.args[0], scope )
+				if( !fits( reason, text ) ) this.fail( expr.args[0].span, `Expected text, got ${ show( reason ) }` )
+				this.refs.set( expr, { kind: 'fail' } )
+				this.effects.add( expr )
+				return never
+			}
+
+			if( builtin && callee.name === 'failed' ) {
+				if( expr.args.length !== 1 ) return this.fail( expr.span, 'failed takes one expression' )
+				const type = this.expr( expr.args[0], scope )
+				if( type.kind === 'method' ) this.fail( expr.args[0].span, `Expected value, got ${ show( type ) }` )
+				if( type.kind === 'void' && !this.effects.has( expr.args[0] ) ) this.fail( expr.args[0].span, 'Expected value or action call' )
+				if( this.effects.has( expr.args[0] ) ) this.effects.add( expr )
+				this.refs.set( expr, { kind: 'failed' } )
+				return maybe( text )
+			}
 
 			if( builtin && callee.name === 'stdin' ) {
 				if( expr.args.length !== 1 ) return this.fail( expr.span, 'stdin takes one int' )
