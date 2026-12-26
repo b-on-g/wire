@@ -126,6 +126,100 @@ namespace $ {
 			] )
 		},
 
+		'expression errors match ts checker'() {
+			sample( 'operands', [
+				'object $bog_wire_check_x {',
+				'	a() { return 1 + "x" }',
+				'	b() { return 1 ?? 2 }',
+				'	c() { return 1.5 * 2 }',
+				'	d() { return !1 }',
+				'	e() { return true ? 1 : "x" }',
+				'	f() { return "{[ 1 ]}" }',
+				'	g() { return -"a" }',
+				'	h() { return 1 < "a" }',
+				'	i() { return [ 1 ] < [ 2 ] }',
+				'	j() { return true && 1 }',
+				'	k() { return 1 == "a" }',
+				'	l() { return none ?? 1 }',
+				'	m() { return 2 ? 1 : 2 }',
+				'	n() { return "a" + "b" - "c" }',
+				'}',
+			] )
+			sample( 'names', [
+				'object $bog_wire_check_x {',
+				'	a() { return missing + 1 }',
+				'	b() { return $bog_wire_check_y() }',
+				'	c: $bog_wire_check_z',
+				'	d() { return $bog_wire_check_x }',
+				'	e() { return self }',
+				'	f( p: int ) { return p + q }',
+				'	action g() {',
+				'	}',
+				'	h() { return g }',
+				'	i( n: int ) { return n }',
+				'	j() { return i }',
+				'	k() { return [ ... 1 ] }',
+				'}',
+			] )
+			sample( 'maybe', [
+				'object $bog_wire_check_item {',
+				'	sku: text',
+				'	label() { return "#{sku}" }',
+				'}',
+				'object $bog_wire_check_x {',
+				'	solid found( next?: $bog_wire_check_item ) { return next }',
+				'	bad() { return found.sku }',
+				'	good(): text { return found?.sku ?? "" }',
+				'	never() { return good?.size }',
+				'	label(): text { return found?.label ?? 1 }',
+				'	other(): $bog_wire_check_item? { return none }',
+				'	method() { return other?.keyed }',
+				'	keyed( n: int ) { return n }',
+				'}',
+			] )
+			sample( 'fields', [
+				'type $bog_wire_check_r { a: int, b: list text }',
+				'object $bog_wire_check_x {',
+				'	r: $bog_wire_check_r',
+				'	d: dict text int',
+				'	a() { return r.a + r.c }',
+				'	b() { return r.b.sum }',
+				'	c() { return r.b.size + r.b.first }',
+				'	e() { return d.size + d.values }',
+				'	f(): list int { return d.keys }',
+				'	g() { return "x".size + "x".trim.chars.size + ( "1".int ?? 0 ) + "x".upper }',
+				'	h() { return 1.width }',
+				'	i() { return [ 1.5 ].sum + [].sum }',
+				'	j() { return self.zz }',
+				'	k(): text { return 1 }',
+				'	l(): $bog_wire_check_r { return r }',
+				'}',
+			] )
+			sample( 'literals', [
+				'object $bog_wire_check_x {',
+				'	a() { return [ 1, "a", 2 ] }',
+				'	b() { return [ 1, none, 2 ] }',
+				'	c() { return [ ... [ 1 ], ... [ "a" ], ... "x" ] }',
+				'	d() { return [ "a": 1, 2: 3 ] }',
+				'	e() { return [ 1.5: 1 ] }',
+				'	f() { return [ "a": 1, "b": "c" ] }',
+				'	g() { return [ missing, 1 ].sum + "x" }',
+				'	h() { return [ [ 1 ], [] ] }',
+				'	i(): list int? { return [ 1, none ] }',
+				'	j() { return "{1}{true}{1.5}{"x"}{none}" }',
+				'}',
+			] )
+			sample( 'declared', [
+				'object $bog_wire_check_x {',
+				'	a(): text { return 1 }',
+				'	b(): int? { return none }',
+				'	c(): list int { return [] }',
+				'	d(): dict text int { return [:] }',
+				'	e(): float { return 1 }',
+				'}',
+			] )
+		},
+
 	})
 
 }

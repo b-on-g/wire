@@ -125,7 +125,57 @@ object $bog_wire_self_check {
 	}
 
 	maybe( item: $bog_wire_self_check_kind ) {
-		return item.kind == "maybe" || item.kind == "none" ? item : $bog_wire_self_check_kind{ kind: "maybe", name: "", member: "", kids: [ item ] }
+		return item.kind == "maybe" || item.kind == "none" || item.kind == "error" ? item : $bog_wire_self_check_kind{ kind: "maybe", name: "", member: "", kids: [ item ] }
+	}
+
+	method( owner: text, member: text ) {
+		return $bog_wire_self_check_kind{ kind: "method", name: owner, member, kids: [] }
+	}
+
+	prims() {
+		return [ "int": true, "float": true, "bool": true, "text": true ]
+	}
+
+	numeric( kind: $bog_wire_self_check_kind ) {
+		return kind.kind == "int" || kind.kind == "float"
+	}
+
+	fits( value: $bog_wire_self_check_kind, target: $bog_wire_self_check_kind ): bool {
+		return value.kind == "error" || target.kind == "error" || value.kind == "never" || value == target ? true
+			: target.kind == "maybe" ? value.kind == "none" || ( value.kind == "maybe" ? fits( value.kids.at( 0 ), target.kids.at( 0 ) ) : fits( value, target.kids.at( 0 ) ) )
+			: target.kind == "list" && value.kind == "list" ? fits( value.kids.at( 0 ), target.kids.at( 0 ) )
+			: target.kind == "dict" && value.kind == "dict" ? ( value.kids.at( 0 ).kind == "never" || value.kids.at( 0 ) == target.kids.at( 0 ) ) && fits( value.kids.at( 1 ), target.kids.at( 1 ) )
+			: false
+	}
+
+	unite( left: $bog_wire_self_check_kind, right: $bog_wire_self_check_kind ): $bog_wire_self_check_kind? {
+		return fits( left, right ) ? right
+			: fits( right, left ) ? left
+			: left.kind == "none" ? maybe( right )
+			: right.kind == "none" ? maybe( left )
+			: none
+	}
+
+	seek( nodes: list $bog_wire_self_parse_node, name: text, from: int ): int {
+		return from >= nodes.size ? -1 : nodes.at( from ).value == name ? from : seek( nodes, name, from + 1 )
+	}
+
+	last_of( nodes: list $bog_wire_self_parse_node, name: text, from: int ): int {
+		return from < 0 ? -1 : nodes.at( from ).value == name ? from : last_of( nodes, name, from - 1 )
+	}
+
+	keyed( param: $bog_wire_self_parse_node ) {
+		return param.kind == "param"
+	}
+
+	text_fields() {
+		return [
+			"size": simple( "int" ),
+			"trim": simple( "text" ),
+			"chars": list_of( simple( "text" ) ),
+			"int": maybe( simple( "int" ) ),
+			"float": maybe( simple( "float" ) ),
+		]
 	}
 
 	dict_of( key: $bog_wire_self_check_kind, item: $bog_wire_self_check_kind ) {
@@ -270,6 +320,10 @@ object $bog_wire_self_check_owner {
 		return member( index ).errors
 	}
 
+	slot( name: text ) {
+		return program.seek( node.kids, name, 0 )
+	}
+
 }
 
 object $bog_wire_self_check_member {
@@ -286,7 +340,261 @@ object $bog_wire_self_check_member {
 	}
 
 	errors() {
-		return [ ... program.problems( failed( unique ) ), ... ( node.kind == "abstract" ? owner.kind_errors( node.kids.at( 0 ) ) : signature_errors ) ]
+		return [
+			... program.problems( failed( unique ) ),
+			... ( node.kind == "abstract" ? owner.kind_errors( node.kids.at( 0 ) ) : signature_errors ),
+			... ( node.kind == "memo" || node.kind == "solid" ? body_errors : [] ),
+		]
+	}
+
+	issues( problem: text? ) {
+		return program.problems( problem )
+	}
+
+	bad( node: $bog_wire_self_parse_node, reason: text ) {
+		return owner.at( node, reason )
+	}
+
+	show( kind: $bog_wire_self_check_kind ) {
+		return program.show( kind )
+	}
+
+	simple( kind: text ) {
+		return program.simple( kind )
+	}
+
+	key_count() {
+		return node.kind == "abstract" ? 0 : params.filter( program.keyed ).size
+	}
+
+	value(): $bog_wire_self_check_kind {
+		return node.kind == "abstract" ? owner.kind( node.kids.at( 0 ) )
+			: node.kind == "action" ? simple( "void" )
+			: node.kids.at( 1 ).kind != "auto" ? owner.kind( node.kids.at( 1 ) )
+			: body_kind
+	}
+
+	body() {
+		return node.kids.at( 2 )
+	}
+
+	body_kind() {
+		return type( body )
+	}
+
+	body_errors() {
+		return [ ... errors_of( body ), ... issues( failed( body_fits ) ) ]
+	}
+
+	body_fits() {
+		return program.fits( body_kind, value ) ? true : bad( body, "Expected {show( value )}, got {show( body_kind )}" )
+	}
+
+	param_slot( name: text ) {
+		return program.last_of( params, name, params.size - 1 )
+	}
+
+	param_kind( at: int ) {
+		return params.at( at ).kind == "next" ? program.maybe( owner.kind( params.at( at ).kids.at( 0 ) ) ) : owner.kind( params.at( at ).kids.at( 0 ) )
+	}
+
+	read( other: $bog_wire_self_check_owner, at: int, place: $bog_wire_self_parse_node ): $bog_wire_self_check_kind {
+		return other.node.kids.at( at ).kind == "action" ? bad( place, "Action {other.node.kids.at( at ).value} can't be read" )
+			: other.member( at ).key_count > 0 ? program.method( other.name, other.node.kids.at( at ).value )
+			: other.member( at ).value
+	}
+
+	type( expr: $bog_wire_self_parse_node ): $bog_wire_self_check_kind {
+		return expr.kind == "int" || expr.kind == "float" || expr.kind == "bool" || expr.kind == "none" ? simple( expr.kind )
+			: expr.kind == "chunk" || expr.kind == "empty" || expr.kind == "text" ? simple( "text" )
+			: expr.kind == "fqn" ? bad( expr, "Expected {expr.value}() or {expr.value}\{ … \}" )
+			: expr.kind == "name" ? name_kind( expr )
+			: expr.kind == "list" ? program.list_of( list_item( expr, expr.kids.size ) )
+			: expr.kind == "dict" ? program.dict_of( dict_key( expr, expr.kids.size ), dict_item( expr, expr.kids.size ) )
+			: expr.kind == "spread" ? bad( expr, "Spread is allowed only in list" )
+			: expr.kind == "unary" ? unary_kind( expr )
+			: expr.kind == "binary" ? binary_kind( expr )
+			: expr.kind == "cond" ? cond_kind( expr )
+			: expr.kind == "field" ? field_kind( expr )
+			: expr.kind == "make" ? make_kind( expr )
+			: simple( "error" )
+	}
+
+	own( expr: $bog_wire_self_parse_node ) {
+		return issues( failed( type( expr ) ) )
+	}
+
+	errors_of( expr: $bog_wire_self_parse_node ): list text {
+		return expr.kind == "text" ? expr.kids.map( part_errors ).fold( program.concat, [] )
+			: expr.kind == "list" ? list_errors( expr, 0 )
+			: expr.kind == "dict" ? dict_errors( expr, 0 )
+			: expr.kind == "unary" || expr.kind == "field" ? [ ... errors_of( expr.kids.at( 0 ) ), ... own( expr ) ]
+			: expr.kind == "binary" ? [ ... errors_of( expr.kids.at( 0 ) ), ... errors_of( expr.kids.at( 1 ) ), ... own( expr ) ]
+			: expr.kind == "cond" ? [ ... errors_of( expr.kids.at( 0 ) ), ... issues( failed( test_check( expr.kids.at( 0 ) ) ) ), ... errors_of( expr.kids.at( 1 ) ), ... errors_of( expr.kids.at( 2 ) ), ... own( expr ) ]
+			: expr.kind == "call" ? []
+			: own( expr )
+	}
+
+	name_kind( expr: $bog_wire_self_parse_node ) {
+		return param_slot( expr.value ) >= 0 ? param_kind( param_slot( expr.value ) )
+			: owner.slot( expr.value ) >= 0 ? read( owner, owner.slot( expr.value ), expr )
+			: expr.value == "self" ? program.refer( owner.name )
+			: bad( expr, "Unknown {expr.value}" )
+	}
+
+	part_errors( part: $bog_wire_self_parse_node ) {
+		return part.kind == "chunk" ? [] : [ ... errors_of( part ), ... issues( failed( part_check( part ) ) ) ]
+	}
+
+	part_check( part: $bog_wire_self_parse_node ) {
+		return type( part ).kind == "error" || ( program.prims.get( type( part ).kind ) ?? false ) ? true : bad( part, "Can't put {show( type( part ) )} into text" )
+	}
+
+	test_check( test: $bog_wire_self_parse_node ) {
+		return program.fits( type( test ), simple( "bool" ) ) ? true : bad( test, "Expected bool, got {show( type( test ) )}" )
+	}
+
+	list_item( expr: $bog_wire_self_parse_node, size: int ): $bog_wire_self_check_kind {
+		return size == 0 ? simple( "never" ) : list_step( expr, size - 1 )
+	}
+
+	list_step( expr: $bog_wire_self_parse_node, at: int ): $bog_wire_self_check_kind {
+		return expr.kids.at( at ).kind == "spread" ? spread_step( expr, at, expr.kids.at( at ).kids.at( 0 ) )
+			: failed( type( expr.kids.at( at ) ) ) != none ? simple( "error" )
+			: program.unite( list_item( expr, at ), type( expr.kids.at( at ) ) ) ?? list_item( expr, at )
+	}
+
+	spread_step( expr: $bog_wire_self_parse_node, at: int, value: $bog_wire_self_parse_node ) {
+		return failed( type( value ) ) != none || type( value ).kind != "list" ? list_item( expr, at )
+			: program.unite( list_item( expr, at ), type( value ).kids.at( 0 ) ) ?? list_item( expr, at )
+	}
+
+	list_errors( expr: $bog_wire_self_parse_node, at: int ): list text {
+		return at >= expr.kids.size ? [] : [ ... entry_errors( expr, at ), ... list_errors( expr, at + 1 ) ]
+	}
+
+	entry_errors( expr: $bog_wire_self_parse_node, at: int ) {
+		return expr.kids.at( at ).kind == "spread"
+			? [ ... errors_of( expr.kids.at( at ).kids.at( 0 ) ), ... issues( failed( spread_check( expr, at, expr.kids.at( at ).kids.at( 0 ) ) ) ) ]
+			: [ ... errors_of( expr.kids.at( at ) ), ... issues( failed( item_check( expr, at ) ) ) ]
+	}
+
+	spread_check( expr: $bog_wire_self_parse_node, at: int, value: $bog_wire_self_parse_node ) {
+		return failed( type( value ) ) != none || type( value ).kind == "error" ? true
+			: type( value ).kind != "list" ? bad( expr.kids.at( at ), "Can't spread {show( type( value ) )}" )
+			: program.unite( list_item( expr, at ), type( value ).kids.at( 0 ) ) != none ? true
+			: bad( expr.kids.at( at ), "Expected {show( list_item( expr, at ) )}, got {show( type( value ).kids.at( 0 ) )}" )
+	}
+
+	item_check( expr: $bog_wire_self_parse_node, at: int ) {
+		return failed( type( expr.kids.at( at ) ) ) != none || program.unite( list_item( expr, at ), type( expr.kids.at( at ) ) ) != none ? true
+			: bad( expr.kids.at( at ), "Expected {show( list_item( expr, at ) )}, got {show( type( expr.kids.at( at ) ) )}" )
+	}
+
+	dict_key( expr: $bog_wire_self_parse_node, size: int ): $bog_wire_self_check_kind {
+		return size == 0 ? simple( "never" ) : pair_step( dict_key( expr, size - 1 ), expr.kids.at( size - 1 ).kids.at( 0 ) )
+	}
+
+	dict_item( expr: $bog_wire_self_parse_node, size: int ): $bog_wire_self_check_kind {
+		return size == 0 ? simple( "never" ) : pair_step( dict_item( expr, size - 1 ), expr.kids.at( size - 1 ).kids.at( 1 ) )
+	}
+
+	pair_step( prev: $bog_wire_self_check_kind, part: $bog_wire_self_parse_node ) {
+		return failed( type( part ) ) != none ? simple( "error" ) : program.unite( prev, type( part ) ) ?? prev
+	}
+
+	dict_errors( expr: $bog_wire_self_parse_node, at: int ): list text {
+		return at >= expr.kids.size ? [] : [ ... pair_errors( expr, at ), ... dict_errors( expr, at + 1 ) ]
+	}
+
+	pair_errors( expr: $bog_wire_self_parse_node, at: int ) {
+		return [
+			... errors_of( expr.kids.at( at ).kids.at( 0 ) ),
+			... errors_of( expr.kids.at( at ).kids.at( 1 ) ),
+			... issues( failed( key_kind_check( expr.kids.at( at ).kids.at( 0 ) ) ) ),
+			... issues( failed( pair_check( dict_key( expr, at ), expr.kids.at( at ).kids.at( 0 ) ) ) ),
+			... issues( failed( pair_check( dict_item( expr, at ), expr.kids.at( at ).kids.at( 1 ) ) ) ),
+		]
+	}
+
+	key_kind_check( key: $bog_wire_self_parse_node ) {
+		return failed( type( key ) ) != none || type( key ).kind == "error" || type( key ).kind == "int" || type( key ).kind == "text" ? true
+			: bad( key, "Dict key must be int or text, got {show( type( key ) )}" )
+	}
+
+	pair_check( prev: $bog_wire_self_check_kind, part: $bog_wire_self_parse_node ) {
+		return failed( type( part ) ) != none || program.unite( prev, type( part ) ) != none ? true
+			: bad( part, "Expected {show( prev )}, got {show( type( part ) )}" )
+	}
+
+	unary_kind( expr: $bog_wire_self_parse_node ) {
+		return type( expr.kids.at( 0 ) ).kind == "error" ? simple( "error" )
+			: expr.value == "!" ? ( type( expr.kids.at( 0 ) ).kind == "bool" ? simple( "bool" ) : bad( expr, "Expected bool, got {show( type( expr.kids.at( 0 ) ) )}" ) )
+			: program.numeric( type( expr.kids.at( 0 ) ) ) ? type( expr.kids.at( 0 ) )
+			: bad( expr, "Expected number, got {show( type( expr.kids.at( 0 ) ) )}" )
+	}
+
+	binary_kind( expr: $bog_wire_self_parse_node ) {
+		return type( expr.kids.at( 0 ) ).kind == "error" || type( expr.kids.at( 1 ) ).kind == "error" ? simple( "error" )
+			: binary_of( expr, expr.value, type( expr.kids.at( 0 ) ), type( expr.kids.at( 1 ) ) )
+	}
+
+	binary_of( expr: $bog_wire_self_parse_node, op: text, left: $bog_wire_self_check_kind, right: $bog_wire_self_check_kind ) {
+		return op == "+" || op == "-" || op == "*" || op == "/" || op == "%"
+				? ( program.numeric( left ) && left == right ? left : op == "+" && left.kind == "text" && right.kind == "text" ? left : mismatch( expr, left, right ) )
+			: op == "==" || op == "!=" ? ( program.unite( left, right ) == none ? mismatch( expr, left, right ) : simple( "bool" ) )
+			: op == "&&" || op == "||" ? ( left.kind == "bool" && right.kind == "bool" ? simple( "bool" ) : mismatch( expr, left, right ) )
+			: op == "??" ? ( left.kind == "none" ? right : left.kind != "maybe" ? bad( expr.kids.at( 0 ), "{show( left )} is never none" ) : program.unite( left.kids.at( 0 ), right ) ?? mismatch( expr, left, right ) )
+			: left == right && ( program.numeric( left ) || left.kind == "text" ) ? simple( "bool" )
+			: mismatch( expr, left, right )
+	}
+
+	mismatch( expr: $bog_wire_self_parse_node, left: $bog_wire_self_check_kind, right: $bog_wire_self_check_kind ) {
+		return bad( expr, "Can't apply {expr.value} to {show( left )} and {show( right )}" )
+	}
+
+	cond_kind( expr: $bog_wire_self_parse_node ) {
+		return program.unite( type( expr.kids.at( 1 ) ), type( expr.kids.at( 2 ) ) ) ?? bad( expr, "Branches differ: {show( type( expr.kids.at( 1 ) ) )} and {show( type( expr.kids.at( 2 ) ) )}" )
+	}
+
+	field_kind( expr: $bog_wire_self_parse_node ) {
+		return type( expr.kids.at( 0 ) ).kind == "error" ? simple( "error" )
+			: expr.value == "?." ? ( type( expr.kids.at( 0 ) ).kind != "maybe" ? bad( expr, "{show( type( expr.kids.at( 0 ) ) )} is never none, use ." ) : through( expr, access( type( expr.kids.at( 0 ) ).kids.at( 0 ), expr ) ) )
+			: type( expr.kids.at( 0 ) ).kind == "maybe" ? bad( expr, "{show( type( expr.kids.at( 0 ) ) )} may be none, use ?." )
+			: access( type( expr.kids.at( 0 ) ), expr )
+	}
+
+	through( expr: $bog_wire_self_parse_node, kind: $bog_wire_self_check_kind ) {
+		return kind.kind == "method" ? bad( expr, "Can't take method {expr.kids.at( 1 ).value} through ?." ) : program.maybe( kind )
+	}
+
+	access( target: $bog_wire_self_check_kind, expr: $bog_wire_self_parse_node ): $bog_wire_self_check_kind {
+		return target.kind == "object" ? object_access( program.owner( target.name ), expr, expr.kids.at( 1 ).value )
+			: target.kind == "record" ? record_access( program.owner( target.name ), expr, expr.kids.at( 1 ).value )
+			: target.kind == "list" ? list_access( target, expr, expr.kids.at( 1 ).value )
+			: target.kind == "dict" ? ( expr.kids.at( 1 ).value == "size" ? simple( "int" ) : expr.kids.at( 1 ).value == "keys" ? program.list_of( target.kids.at( 0 ) ) : bad( expr, "Dict has no {expr.kids.at( 1 ).value}" ) )
+			: target.kind == "text" ? program.text_fields.get( expr.kids.at( 1 ).value ) ?? bad( expr, "Text has no {expr.kids.at( 1 ).value}" )
+			: bad( expr, "{show( target )} has no {expr.kids.at( 1 ).value}" )
+	}
+
+	object_access( other: $bog_wire_self_check_owner, expr: $bog_wire_self_parse_node, name: text ) {
+		return other.slot( name ) < 0 ? bad( expr, "{other.name} has no {name}" ) : read( other, other.slot( name ), expr )
+	}
+
+	record_access( other: $bog_wire_self_check_owner, expr: $bog_wire_self_parse_node, name: text ) {
+		return other.slot( name ) < 0 ? bad( expr, "{other.name} has no {name}" ) : other.kind( other.node.kids.at( other.slot( name ) ).kids.at( 0 ) )
+	}
+
+	list_access( target: $bog_wire_self_check_kind, expr: $bog_wire_self_parse_node, name: text ) {
+		return name == "size" ? simple( "int" )
+			: name != "sum" ? bad( expr, "List has no {name}" )
+			: target.kids.at( 0 ).kind == "never" ? simple( "int" )
+			: program.numeric( target.kids.at( 0 ) ) ? target.kids.at( 0 )
+			: bad( expr, "Can't sum {show( target )}" )
+	}
+
+	make_kind( expr: $bog_wire_self_parse_node ) {
+		return program.decl_of( expr.value ) == none ? bad( expr, "Unknown {expr.value}" ) : program.refer( expr.value )
 	}
 
 	unique() {
