@@ -39,11 +39,8 @@ object $bog_wire_self_parse {
 		}
 	}
 
-	keywords() {
-		return [
-			"type": true, "object": true, "action": true, "solid": true, "return": true,
-			"true": true, "false": true, "none": true, "if": true, "else": true,
-		]
+	reserved() {
+		return [ "return": true, "if": true, "else": true, "true": true, "false": true, "none": true ]
 	}
 
 	prims() {
@@ -91,7 +88,19 @@ object $bog_wire_self_parse {
 	}
 
 	named( at: int ) {
-		return sort( at ) == "name" && !( keywords.get( word( at ) ) ?? false )
+		return sort( at ) == "name"
+	}
+
+	lead( at: int, mark: text ) {
+		return is( at, mark ) && named( at + 1 )
+	}
+
+	keyword( at: int ) {
+		return named( at ) && ( reserved.get( word( at ) ) ?? false )
+	}
+
+	keyword_fail( at: int ) {
+		return fail( at, "'{word( at )}' is a keyword, it can't be a value here" )
 	}
 
 	done( dump: text, kind: text, end: int, at: int ) {
@@ -207,8 +216,8 @@ object $bog_wire_self_parse {
 	}
 
 	member( at: int ) {
-		return is( at, "action" ) ? act( at + 1 )
-			: is( at, "solid" ) ? memo( true, at + 1 )
+		return lead( at, "action" ) ? act( at + 1 )
+			: lead( at, "solid" ) ? memo( true, at + 1 )
 			: memo( false, at )
 	}
 
@@ -442,7 +451,7 @@ object $bog_wire_self_parse {
 	name_expr( at: int ) {
 		return word( at ) == "true" || word( at ) == "false" ? done( word( at ), "bool", at + 1, at )
 			: word( at ) == "none" ? done( "none", "none", at + 1, at )
-			: !named( at ) ? fail( at, "Expected name" )
+			: keyword( at ) ? keyword_fail( at )
 			: done( word( at ), "name", at + 1, at )
 	}
 
@@ -465,6 +474,7 @@ object $bog_wire_self_parse {
 		return is( at, "\}" ) ? done( "", "", at + 1, at )
 			: !named( at ) ? fail( at, "Expected name" )
 			: is( at + 1, "<=" ) || is( at + 1, ":" ) ? entry_value( at, expr( at + 2, bare ), bare )
+			: keyword( at ) ? keyword_fail( at )
 			: entry_next( word( at ), at + 1, bare )
 	}
 

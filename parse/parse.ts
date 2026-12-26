@@ -1,6 +1,6 @@
 namespace $ {
 
-	const keywords = new Set([ 'type', 'object', 'action', 'solid', 'return', 'true', 'false', 'none', 'if', 'else' ])
+	const reserved = new Set([ 'return', 'if', 'else', 'true', 'false', 'none' ])
 
 	const prims = new Set([ 'int', 'float', 'bool', 'text' ])
 
@@ -91,8 +91,18 @@ namespace $ {
 
 		name() {
 			const token = this.peek()
-			if( token.kind !== 'name' || keywords.has( token.text ) ) this.fail( token, 'Expected name' )
+			if( token.kind !== 'name' ) this.fail( token, 'Expected name' )
 			return this.next()
+		}
+
+		value_name() {
+			const token = this.peek()
+			if( token.kind === 'name' && reserved.has( token.text ) ) this.fail( token, `'${ token.text }' is a keyword, it can't be a value here` )
+			return this.name()
+		}
+
+		lead( text: string ) {
+			return this.is( text ) && this.peek( 1 ).kind === 'name'
 		}
 
 		fqn() {
@@ -141,7 +151,7 @@ namespace $ {
 		member(): $bog_wire_ast_member {
 			const start = this.peek()
 
-			if( this.is( 'action' ) ) {
+			if( this.lead( 'action' ) ) {
 				this.next()
 				const name = this.name()
 				const params = this.params()
@@ -149,7 +159,7 @@ namespace $ {
 				return { kind: 'action', name: name.text, params, body, span: name.span }
 			}
 
-			const solid = this.is( 'solid' )
+			const solid = this.lead( 'solid' )
 			if( solid ) this.next()
 
 			const name = this.name()
@@ -338,7 +348,7 @@ namespace $ {
 					this.next()
 					return { kind: 'none', span: token.span }
 				}
-				return { kind: 'name', name: this.name().text, span: token.span }
+				return { kind: 'name', name: this.value_name().text, span: token.span }
 			}
 
 			if( token.kind === 'fqn' ) {
@@ -413,7 +423,7 @@ namespace $ {
 			this.expect( '{' )
 
 			while( !this.is( '}' ) ) {
-				const name = this.name()
+				const name = this.is( '<=', 1 ) || this.is( ':', 1 ) ? this.name() : this.value_name()
 
 				if( this.is( '<=' ) ) {
 					this.next()

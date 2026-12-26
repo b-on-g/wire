@@ -115,6 +115,10 @@ namespace $ {
 				wrap( 'e( a ) { return 1 }' ),
 				wrap( 'e( a: int b: int ) { return 1 }' ),
 				wrap( 'e() { return $x{ if } }' ),
+				'type $a { type: int, if: text, solid: bool }',
+				wrap( 'solid: int\n\taction: text\n\tsolid return( if: int, type?: int ) { return $x{ type, if: object.solid, else <= action } }\n\taction action() { solid( type ) }' ),
+				wrap( 'e( if: int ) { return if }' ),
+				wrap( 'e() { return $x{ none } }' ),
 				'object $a { # }',
 				'"unclosed',
 			]

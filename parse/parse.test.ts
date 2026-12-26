@@ -131,6 +131,40 @@ namespace $ {
 			].join( '\n' ) )
 		},
 
+		'keywords as names where place is unambiguous'() {
+			const source = [
+				'type $bog_wire_parse_node {',
+				'	type: text',
+				'	if: int, solid: bool',
+				'}',
+				'object $bog_wire_parse_x {',
+				'	solid: text',
+				'	action: int',
+				'	type( object: int, if: text, action?: bool ) { return $bog_wire_parse_node{ type: object.type, if: action, solid } }',
+				'	solid return() { return self.if.else }',
+				'	action action( type: int ) {',
+				'		solid( type )',
+				'		x.action( $bog_wire_parse_y{ type <= object } )',
+				'	}',
+				'}',
+			].join( '\n' )
+			$mol_assert_equal( $bog_wire_ast_dump( $bog_wire_parse( source ) ), [
+				'(type $bog_wire_parse_node (type text) (if int) (solid bool))',
+				'(object $bog_wire_parse_x',
+				'	(abstract solid text)',
+				'	(abstract action int)',
+				'	(memo type (object: int, if: text, action?: bool) ($bog_wire_parse_node type:(. object type) if:action solid))',
+				'	(memo solid return (. (. self if) else))',
+				'	(action action (type: int) (call solid type) (call (. x action) ($bog_wire_parse_y type<=object))))',
+			].join( '\n' ) )
+		},
+
+		'keywords where place is ambiguous'() {
+			$mol_assert_equal( failure( 'object $bog_wire_parse_x {\n\te( if: int ) { return if }\n}' ), "'if' is a keyword, it can't be a value here 2:24" )
+			$mol_assert_equal( failure( 'object $bog_wire_parse_x {\n\te() { return $bog_wire_parse_y{ none } }\n}' ), "'none' is a keyword, it can't be a value here 2:34" )
+			$mol_assert_equal( failure( 'object $bog_wire_parse_x {\n\taction a() {\n\t\treturn( 1 )\n\t}\n}' ), "'return' is a keyword, it can't be a value here 3:3" )
+		},
+
 		'record type'() {
 			$mol_assert_equal( $bog_wire_ast_dump( $bog_wire_parse( 'type $bog_wire_parse_item {\n\tsku: text\n\tqty: int?\n}' ) ), '(type $bog_wire_parse_item (sku text) (qty int?))' )
 		},
