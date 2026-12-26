@@ -44,6 +44,7 @@ namespace $ {
 	class Parser {
 
 		pos = 0
+		bare = false
 
 		constructor(
 			readonly tokens: $bog_wire_lex_token[],
@@ -63,6 +64,16 @@ namespace $ {
 			const token = this.peek()
 			if( token.kind !== 'end' ) this.pos += 1
 			return token
+		}
+
+		nest< Result >( bare: boolean, task: () => Result ) {
+			const prev = this.bare
+			this.bare = bare
+			try {
+				return task()
+			} finally {
+				this.bare = prev
+			}
 		}
 
 		fail( token: $bog_wire_lex_token, reason: string ): never {
@@ -174,7 +185,7 @@ namespace $ {
 
 			if( this.is( 'if' ) ) {
 				this.next()
-				const test = this.expr()
+				const test = this.nest( true, () => this.expr() )
 				const then = this.block()
 				if( !this.is( 'else' ) ) return { kind: 'if', test, then, else: [], span: start.span }
 				this.next()
@@ -284,7 +295,7 @@ namespace $ {
 					const mark = this.next()
 					const args = [] as $bog_wire_ast_expr[]
 					while( !this.is( ')' ) ) {
-						args.push( this.expr() )
+						args.push( this.nest( false, () => this.expr() ) )
 						if( !this.is( ')' ) ) this.expect( ',' )
 					}
 					this.expect( ')' )
@@ -340,59 +351,61 @@ namespace $ {
 					return { kind: 'make', type: token.text, entries: [], span: token.span }
 				}
 
-				if( this.is( '{' ) ) {
+				if( this.is( '{' ) && !this.bare ) {
 					return { kind: 'make', type: token.text, entries: this.entries(), span: token.span }
 				}
 
 				return { kind: 'name', name: token.text, span: token.span }
 			}
 
-			if( this.is( '[' ) ) {
-				this.next()
-
-				if( this.is( ':' ) ) {
-					this.next()
-					this.expect( ']' )
-					return { kind: 'dict', entries: [], span: token.span }
-				}
-
-				const items = [] as $bog_wire_ast_expr[]
-				const entries = [] as { key: $bog_wire_ast_expr, value: $bog_wire_ast_expr }[]
-				while( !this.is( ']' ) ) {
-					if( this.is( '...' ) ) {
-						const mark = this.next()
-						items.push({ kind: 'spread', value: this.expr(), span: mark.span })
-					} else {
-						const item = this.expr()
-						if( this.is( ':' ) && !items.length ) {
-							this.next()
-							entries.push({ key: item, value: this.expr() })
-							while( this.is( ',' ) ) {
-								this.next()
-								if( this.is( ']' ) ) break
-								const key = this.expr()
-								this.expect( ':' )
-								entries.push({ key, value: this.expr() })
-							}
-							this.expect( ']' )
-							return { kind: 'dict', entries, span: token.span }
-						}
-						items.push( item )
-					}
-					if( !this.is( ']' ) ) this.expect( ',' )
-				}
-				this.expect( ']' )
-				return { kind: 'list', items, span: token.span }
-			}
+			if( this.is( '[' ) ) return this.nest( false, () => this.items( token ) )
 
 			if( this.is( '(' ) ) {
 				this.next()
-				const value = this.expr()
+				const value = this.nest( false, () => this.expr() )
 				this.expect( ')' )
 				return value
 			}
 
 			return this.fail( token, 'Expected expression' )
+		}
+
+		items( token: $bog_wire_lex_token ): $bog_wire_ast_expr {
+			this.next()
+
+			if( this.is( ':' ) ) {
+				this.next()
+				this.expect( ']' )
+				return { kind: 'dict', entries: [], span: token.span }
+			}
+
+			const items = [] as $bog_wire_ast_expr[]
+			const entries = [] as { key: $bog_wire_ast_expr, value: $bog_wire_ast_expr }[]
+			while( !this.is( ']' ) ) {
+				if( this.is( '...' ) ) {
+					const mark = this.next()
+					items.push({ kind: 'spread', value: this.expr(), span: mark.span })
+				} else {
+					const item = this.expr()
+					if( this.is( ':' ) && !items.length ) {
+						this.next()
+						entries.push({ key: item, value: this.expr() })
+						while( this.is( ',' ) ) {
+							this.next()
+							if( this.is( ']' ) ) break
+							const key = this.expr()
+							this.expect( ':' )
+							entries.push({ key, value: this.expr() })
+						}
+						this.expect( ']' )
+						return { kind: 'dict', entries, span: token.span }
+					}
+					items.push( item )
+				}
+				if( !this.is( ']' ) ) this.expect( ',' )
+			}
+			this.expect( ']' )
+			return { kind: 'list', items, span: token.span }
 		}
 
 		entries() {

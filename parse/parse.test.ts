@@ -115,6 +115,22 @@ namespace $ {
 			].join( '\n' ) )
 		},
 
+		'if condition ends before {'() {
+			const source = [
+				'object $bog_wire_parse_x {',
+				'	action pick() {',
+				'		if x == $bog_wire_parse_rec { print( "rec" ) }',
+				'		if ( a == $bog_wire_parse_y{ f: 1 } ) { print( "y" ) }',
+				'		if has( $bog_wire_parse_y{ f } ) && [ $bog_wire_parse_y{ f } ] != [] { done() }',
+				'	}',
+				'}',
+			].join( '\n' )
+			$mol_assert_equal( $bog_wire_ast_dump( $bog_wire_parse( source ) ), [
+				'(object $bog_wire_parse_x',
+				'	(action pick () (if (== x $bog_wire_parse_rec) ((call print "rec"))) (if (== a ($bog_wire_parse_y f:1)) ((call print "y"))) (if (&& (call has ($bog_wire_parse_y f)) (!= [($bog_wire_parse_y f)] [])) ((call done)))))',
+			].join( '\n' ) )
+		},
+
 		'record type'() {
 			$mol_assert_equal( $bog_wire_ast_dump( $bog_wire_parse( 'type $bog_wire_parse_item {\n\tsku: text\n\tqty: int?\n}' ) ), '(type $bog_wire_parse_item (sku text) (qty int?))' )
 		},
