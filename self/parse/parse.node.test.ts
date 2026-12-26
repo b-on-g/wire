@@ -81,6 +81,7 @@ namespace $ {
 				wrap( 'x: $y' ),
 				wrap( 'action a() {}' ),
 				wrap( 'action a() {\n\t\tif x == $rec { print( "rec" ) }\n\t\tif ( a == $y{ f: 1 } ) { b() } else if c { d() } else { e() }\n\t\tif f( $y{ f } ) && [ $y{ f } ] != [] {}\n\t}' ),
+				wrap( 'action a() {\n\t\tif x { b() } else {}\n\t\tif y {} else if z {} else {}\n\t}' ),
 				wrap( 'sku' ),
 				wrap( 'solid sku: text' ),
 				wrap( 'total = 1' ),
