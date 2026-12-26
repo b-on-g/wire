@@ -40,6 +40,23 @@ object $bog_wire_fail_test {
 		log( [ ... log, "after" ] )
 	}
 
+	problem( n: int ) {
+		return failed( checked( n ) )
+	}
+
+	reported( acc: list text, problem: text? ) {
+		return problem == none ? acc : [ ... acc, problem ?? "" ]
+	}
+
+	problems( items: list int ) {
+		return items.map( problem ).fold( reported, [] )
+	}
+
+	action every_failure_is_collected() {
+		assert( problems( [ 1, -2, 3, -4 ] ) == [ "negative -2", "negative -4" ] )
+		assert( problems( [ 1, 2 ] ) == [] )
+	}
+
 	action memo_fails() {
 		assert( failed( checked( -1 ) ) == "negative -1" )
 		assert( failed( checked( 1 ) ) == none )
