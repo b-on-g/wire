@@ -8,5 +8,5 @@ repository = "https://github.com/b-on-g/wire"
 
 [grammars.wire]
 repository = "file:///Users/cmyser/code/mam/bog/wire"
-rev = "549ca42e346f5b6419101ac04055c8842979149b"
+rev = "964c874bfab3944a912f116a79b33468999b0d5e"
 path = "zed/grammar"
