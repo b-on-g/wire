@@ -1,0 +1,27 @@
+object $bog_wire_subs_test {
+
+	solid base( next?: int ) {
+		return next ?? 1
+	}
+
+	reader( n: int ) {
+		return base + n
+	}
+
+	span( from: int, to: int ): list int {
+		return to - from < 2
+			? ( to > from ? [ from ] : [] )
+			: [ ... span( from, from + ( to - from ) / 2 ), ... span( from + ( to - from ) / 2, to ) ]
+	}
+
+	total(): int {
+		return span( 0, 100000 ).map( reader ).sum
+	}
+
+	action many_readers_of_one_solid_are_released() {
+		assert( total == 5000050000 )
+		base( 2 )
+		assert( total == 5000150000 )
+	}
+
+}
