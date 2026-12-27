@@ -1,0 +1,192 @@
+type $bog_wire_cmd_walk {
+	queue: list text
+	known: dict text bool
+	at: int
+	uris: list text
+}
+
+object $bog_wire_cmd_folder {
+
+	path: text
+	mode: text
+
+	exists() {
+		return dir( path ) != none
+	}
+
+	alnum( char: text ) {
+		return "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".find( char ) != none
+	}
+
+	source( name: text ) {
+		return name.size >= 6
+			&& name.slice( name.size - 5, name.size ) == ".wire"
+			&& alnum( name.slice( 0, 1 ) )
+			&& name.find( ".web." ) == none
+			&& ( mode != "native" || name.find( ".test." ) == none )
+	}
+
+	uri( name: text ) {
+		return "{path}/{name}"
+	}
+
+	files() {
+		return ( dir( path ) ?? [] ).filter( source ).map( uri )
+	}
+
+	lexer() {
+		return $bog_wire_self_lex()
+	}
+
+	fqn( token: $bog_wire_self_lex_token ) {
+		return token.kind == "fqn"
+	}
+
+	prefix( parts: list text, size: int ): text {
+		return size <= 0 ? "" : size == 1 ? parts.at( 0 ) : "{prefix( parts, size - 1 )}/{parts.at( size - 1 )}"
+	}
+
+	resolve( path: text ): text {
+		return path == "" || dir( path ) != none ? path : resolve( prefix( path.split( "/" ), path.split( "/" ).size - 1 ) )
+	}
+
+	target( token: $bog_wire_self_lex_token ) {
+		return resolve( token.text.slice( 1, token.text.size ).split( "_" ).join( "/" ) )
+	}
+
+	file_targets( uri: text ) {
+		return lexer.final( file( uri ) ?? "" ).tokens.filter( fqn ).map( target )
+	}
+
+	joined( acc: list text, more: list text ) {
+		return [ ... acc, ... more ]
+	}
+
+	targets() {
+		return files.map( file_targets ).fold( joined, [] )
+	}
+
+}
+
+object $bog_wire_cmd_files {
+
+	pack: text
+	mode: text
+
+	folder( path: text ) {
+		return $bog_wire_cmd_folder{
+			path <= path
+			mode <= mode
+		}
+	}
+
+	enqueue( acc: $bog_wire_cmd_walk, path: text ) {
+		return path == "" || acc.known.get( path ) != none ? acc
+			: $bog_wire_cmd_walk{ queue: [ ... acc.queue, path ], known: acc.known.set( path, true ), at: acc.at, uris: acc.uris }
+	}
+
+	visit( state: $bog_wire_cmd_walk, path: text ) {
+		return folder( path ).targets.fold( enqueue, $bog_wire_cmd_walk{ queue: state.queue, known: state.known, at: state.at + 1, uris: [ ... state.uris, ... folder( path ).files ] } )
+	}
+
+	step( state: $bog_wire_cmd_walk ) {
+		return folder( state.queue.at( state.at ) ).exists ? visit( state, state.queue.at( state.at ) )
+			: $bog_wire_cmd_walk{ queue: state.queue, known: state.known, at: state.at + 1, uris: state.uris }
+	}
+
+	walk( state: $bog_wire_cmd_walk ): list text {
+		return state.at >= state.queue.size ? state.uris : walk( step( state ) )
+	}
+
+	uris() {
+		return walk( $bog_wire_cmd_walk{ queue: [ pack ], known: [ pack: true ], at: 0, uris: [] } )
+	}
+
+}
+
+object $bog_wire_cmd {
+
+	command: text
+	pack: text
+	triple: text
+
+	known() {
+		return pack != "" && ( command == "build" || command == "test" || command == "c" )
+	}
+
+	mode() {
+		return command == "test" ? "test" : "native"
+	}
+
+	files() {
+		return $bog_wire_cmd_files{
+			pack <= pack
+			mode <= mode
+		}
+	}
+
+	emitter() {
+		return $bog_wire_self_emit{
+			mode <= mode
+			pack <= pack
+			paths <= files.uris
+		}
+	}
+
+	errors() {
+		return emitter.check.lines
+	}
+
+	code() {
+		return emitter.program
+	}
+
+	printed() {
+		return code.slice( code.size - 1, code.size ) == "\n" ? code.slice( 0, code.size - 1 ) : code
+	}
+
+	runnable() {
+		return code.find( "\nint main(" ) != none
+	}
+
+	missing() {
+		return mode == "test" ? "no tests in {pack}" : "no action main in {pack}/*.native.wire"
+	}
+
+	out() {
+		return "{pack}/-/wire/{mode}"
+	}
+
+	binary() {
+		return mode == "test" ? "{out}/test" : "{pack}/-/native"
+	}
+
+	runtime() {
+		return "bog/wire/rt"
+	}
+
+	runtime_source( name: text ) {
+		return name.size > 2 && name.slice( name.size - 2, name.size ) == ".c" && name.find( ".test." ) == none
+	}
+
+	runtime_path( name: text ) {
+		return "{runtime}/{name}"
+	}
+
+	sources() {
+		return ( dir( runtime ) ?? [] ).filter( runtime_source ).map( runtime_path )
+	}
+
+	target_args() {
+		return triple == "" ? [] : [ "-target", triple ]
+	}
+
+	cc_args() {
+		return [ "cc", ... target_args, "-std=c11", "-O2", "-I{runtime}", "-o", binary, "{out}/main.c", ... sources ]
+	}
+
+	runs() {
+		return mode == "test" && triple == ""
+	}
+
+}
