@@ -34,6 +34,7 @@ namespace $ {
 		size: { kind: 'int' },
 		trim: { kind: 'text' },
 		chars: { kind: 'list', item: { kind: 'text' } },
+		bytes: { kind: 'list', item: { kind: 'int' } },
 		int: { kind: 'maybe', item: { kind: 'int' } },
 		float: { kind: 'maybe', item: { kind: 'float' } },
 	}
@@ -553,9 +554,9 @@ namespace $ {
 				return out
 			}
 
-			if( ref.kind === 'print' ) {
+			if( ref.kind === 'print' || ref.kind === 'warn' ) {
 				const value = this.expr( expr.args[0], ctx )
-				this.effect( ctx, ()=> push( `wire_print( ${ value } );` ) )
+				this.effect( ctx, ()=> push( `wire_${ ref.kind }( ${ value } );` ) )
 				return ''
 			}
 
@@ -566,13 +567,13 @@ namespace $ {
 				return ''
 			}
 
-			if( ref.kind === 'file' ) {
-				push( `wire_val ${ out } = wire_file( ${ this.expr( expr.args[0], ctx ) } );` )
+			if( ref.kind === 'file' || ref.kind === 'dir' ) {
+				push( `wire_val ${ out } = wire_${ ref.kind }( ${ this.expr( expr.args[0], ctx ) } );` )
 				return out
 			}
 
-			if( ref.kind === 'write' || ref.kind === 'exec' || ref.kind === 'serve' || ref.kind === 'respond' ) {
-				const args = expr.args.map( ( arg, index ) => this.expr( arg, ctx ) + ( ref.kind === 'serve' || ref.kind === 'respond' && index < 2 ? '.i' : '' ) )
+			if( ref.kind === 'write' || ref.kind === 'exec' || ref.kind === 'serve' || ref.kind === 'exit' || ref.kind === 'respond' ) {
+				const args = expr.args.map( ( arg, index ) => this.expr( arg, ctx ) + ( ref.kind === 'serve' || ref.kind === 'exit' || ref.kind === 'respond' && index < 2 ? '.i' : '' ) )
 				const field = ref.kind === 'exec' ? 'i' : 'b'
 				push( `wire_val ${ out };` )
 				push( `if( wire_effect( ${ ++this.places } ) ) {` )
@@ -588,9 +589,9 @@ namespace $ {
 				return out
 			}
 
-			if( ref.kind === 'stdin' ) {
+			if( ref.kind === 'stdin' || ref.kind === 'arg' ) {
 				const index = this.expr( expr.args[0], ctx )
-				push( `wire_val ${ out } = wire_stdin( ${ index }.i );` )
+				push( `wire_val ${ out } = wire_${ ref.kind }( ${ index }.i );` )
 				return out
 			}
 
@@ -879,7 +880,7 @@ namespace $ {
 						if( member.kind !== 'action' || member.params.length ) continue
 						const name = `${ this.c( decl.name ) }__${ member.name }`
 						if( test ) tests.push( `\tfailed += wire_test( ${ cstr( `${ decl.name }.${ member.name }` ) }, &C_${ this.c( decl.name ) }, A_${ name } );` )
-						if( native && member.name === 'main' ) mains.push( `\treturn wire_main( &C_${ this.c( decl.name ) }, A_${ name } );` )
+						if( native && member.name === 'main' ) mains.push( `\treturn wire_main( &C_${ this.c( decl.name ) }, A_${ name }, argc, argv );` )
 					}
 				}
 			}
@@ -888,7 +889,7 @@ namespace $ {
 
 			let main = [] as string[]
 			if( mode === 'test' && tests.length ) main = [ 'int main( void ) {', '\tint failed = 0;', ... tests, '\treturn failed ? 1 : 0;', '}' ]
-			if( mode === 'native' && mains.length ) main = [ 'int main( void ) {', mains[0], '}' ]
+			if( mode === 'native' && mains.length ) main = [ 'int main( int argc, char** argv ) {', mains[0], '}' ]
 
 			return [
 				'#include "rt.h"',

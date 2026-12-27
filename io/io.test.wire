@@ -41,4 +41,26 @@ object $bog_wire_io_test {
 		assert( exec( "echo", [ "a", "b" ] ) == 0 )
 	}
 
+	action dir_lists_sorted_names() {
+		assert( exec( "sh", [ "-c", "rm -rf /tmp/bog_wire_io_dir && mkdir -p /tmp/bog_wire_io_dir/sub && touch /tmp/bog_wire_io_dir/b.wire /tmp/bog_wire_io_dir/a.wire" ] ) == 0 )
+		assert( dir( "/tmp/bog_wire_io_dir" ) == [ "a.wire", "b.wire", "sub" ] )
+		assert( dir( "/tmp/bog_wire_io_dir/sub" ) == [] )
+		assert( dir( "/tmp/bog_wire_io_dir/a.wire" ) == none )
+		assert( dir( "/tmp/bog_wire_io_missing" ) == none )
+	}
+
+	action args_are_none_in_tests() {
+		assert( arg( 0 ) == none )
+		assert( arg( -1 ) == none )
+	}
+
+	action bytes_of_any_char() {
+		assert( "a".bytes == [ 97 ] )
+		assert( "ё".bytes == [ 209, 145 ] )
+		assert( "→".bytes == [ 226, 134, 146 ] )
+		assert( "😀".bytes == [ 240, 159, 152, 128 ] )
+		assert( "😀".size == 1 )
+		assert( "".bytes == [] )
+	}
+
 }

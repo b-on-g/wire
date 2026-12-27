@@ -181,6 +181,9 @@ int64_t wire_result_get( void );
 wire_val wire_file( wire_val path );
 bool wire_write( wire_val path, wire_val text );
 int64_t wire_exec( wire_val command, wire_val args );
+wire_val wire_dir( wire_val path );
+wire_val wire_arg( int64_t index );
+bool wire_exit( int64_t code );
 void wire_wait( void );
 
 typedef struct {
@@ -209,6 +212,7 @@ wire_val wire_text_slice( wire_val text, int64_t from, int64_t to );
 wire_val wire_text_find( const wire_type* type, wire_val text, wire_val part );
 wire_val wire_text_split( const wire_type* type, wire_val text, wire_val separator );
 wire_val wire_text_chars( const wire_type* type, wire_val text );
+wire_val wire_text_bytes( const wire_type* type, wire_val text );
 wire_val wire_text_int( const wire_type* type, wire_val text );
 wire_val wire_text_float( const wire_type* type, wire_val text );
 
@@ -318,6 +322,7 @@ int64_t wire_alive( void );
 
 void wire_assert( bool ok, const char* where );
 void wire_print( wire_val text );
+void wire_warn( wire_val text );
 void wire_after( wire_obj* obj, wire_action action );
 int wire_test( const char* name, const wire_class* cls, wire_action action );
-int wire_main( const wire_class* cls, wire_action action );
+int wire_main( const wire_class* cls, wire_action action, int argc, char** argv );

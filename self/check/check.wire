@@ -174,13 +174,13 @@ object $bog_wire_self_check {
 
 	builtins() {
 		return [
-			"assert": true, "print": true, "after": true, "fail": true, "failed": true, "stdin": true, "file": true,
-			"write": true, "exec": true, "serve": true, "respond": true, "request_method": true, "request_path": true, "request_body": true,
+			"assert": true, "print": true, "warn": true, "after": true, "fail": true, "failed": true, "stdin": true, "arg": true, "file": true, "dir": true,
+			"write": true, "exec": true, "serve": true, "exit": true, "respond": true, "request_method": true, "request_path": true, "request_body": true,
 		]
 	}
 
 	builtin_params( name: text ): list $bog_wire_self_check_kind {
-		return name == "fail" || name == "file" || name == "print" ? [ simple( "text" ) ]
+		return name == "fail" || name == "file" || name == "dir" || name == "print" || name == "warn" ? [ simple( "text" ) ]
 			: name == "assert" ? [ simple( "bool" ) ]
 			: name == "respond" ? [ simple( "int" ), simple( "int" ), simple( "text" ) ]
 			: name == "write" ? [ simple( "text" ), simple( "text" ) ]
@@ -213,6 +213,7 @@ object $bog_wire_self_check {
 			"size": simple( "int" ),
 			"trim": simple( "text" ),
 			"chars": list_of( simple( "text" ) ),
+			"bytes": list_of( simple( "int" ) ),
 			"int": maybe( simple( "int" ) ),
 			"float": maybe( simple( "float" ) ),
 		]
@@ -776,18 +777,19 @@ object $bog_wire_self_check_member {
 	builtin_kind( expr: $bog_wire_self_parse_node, name: text ): $bog_wire_self_check_kind {
 		return name == "fail" ? ( arity( expr ) != 1 ? bad( expr, "fail takes one text" ) : simple( "never" ) )
 			: name == "failed" ? ( arity( expr ) != 1 ? bad( expr, "failed takes one expression" ) : program.maybe( simple( "text" ) ) )
-			: name == "stdin" || name == "file" || name == "request_method" || name == "request_path" || name == "request_body"
+			: name == "dir" ? ( arity( expr ) != 1 ? bad( expr, "dir takes one text" ) : program.maybe( program.list_of( simple( "text" ) ) ) )
+			: name == "stdin" || name == "arg" || name == "file" || name == "request_method" || name == "request_path" || name == "request_body"
 				? ( arity( expr ) != 1 ? bad( expr, "{name} takes one {name == "file" ? "text" : "int"}" ) : program.maybe( simple( "text" ) ) )
 			: !acting ? bad( expr, "{name} is allowed only in action" )
 			: name == "after" ? ( arity( expr ) != 1 ? bad( expr, "after takes one action" ) : task( arg( expr, 0 ) ) )
-			: name == "assert" || name == "print" ? ( arity( expr ) != 1 ? bad( expr, "{name} takes one {name == "assert" ? "bool" : "text"}" ) : simple( "void" ) )
+			: name == "assert" || name == "print" || name == "warn" ? ( arity( expr ) != 1 ? bad( expr, "{name} takes one {name == "assert" ? "bool" : "text"}" ) : simple( "void" ) )
 			: arity( expr ) != program.builtin_params( name ).size ? bad( expr, "{name} takes {program.builtin_params( name ).map( program.show ).join( " and " )}" )
 			: name == "exec" ? simple( "int" )
 			: simple( "bool" )
 	}
 
 	builtin_visits( expr: $bog_wire_self_parse_node, name: text ) {
-		return name == "fail" || name == "failed" || name == "stdin" || name == "file" || name == "request_method" || name == "request_path" || name == "request_body" ? arity( expr ) == 1
+		return name == "fail" || name == "failed" || name == "stdin" || name == "arg" || name == "file" || name == "dir" || name == "request_method" || name == "request_path" || name == "request_body" ? arity( expr ) == 1
 			: acting && ( name == "after" ? arity( expr ) == 1 : arity( expr ) == program.builtin_params( name ).size )
 	}
 
@@ -1055,8 +1057,8 @@ object $bog_wire_self_check_member {
 	builtin_effect( expr: $bog_wire_self_parse_node, name: text ) {
 		return name == "fail" ? arity( expr ) == 1
 			: name == "failed" ? arity( expr ) == 1 && effect( arg( expr, 0 ) )
-			: name == "serve" || name == "respond" || name == "write" || name == "exec" || name == "after" ? acting
-			: name == "assert" || name == "print" ? acting && arity( expr ) == 1
+			: name == "serve" || name == "exit" || name == "respond" || name == "write" || name == "exec" || name == "after" ? acting
+			: name == "assert" || name == "print" || name == "warn" ? acting && arity( expr ) == 1
 			: false
 	}
 

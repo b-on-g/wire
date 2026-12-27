@@ -15,7 +15,7 @@ namespace $ {
 		| { kind: 'list', op: string }
 		| { kind: 'text', op: string }
 		| { kind: 'dict', op: string }
-		| { kind: 'assert' | 'print' | 'stdin' | 'file' | 'write' | 'exec' | 'serve' | 'respond' | 'fail' | 'failed' }
+		| { kind: 'assert' | 'print' | 'warn' | 'stdin' | 'arg' | 'file' | 'dir' | 'write' | 'exec' | 'serve' | 'exit' | 'respond' | 'fail' | 'failed' }
 		| { kind: 'request', field: 'method' | 'path' | 'body' }
 		| { kind: 'after', owner: string, member: string }
 		| { kind: 'invoke', owner: string, member: string, mode: 'read' | 'write' | 'action' }
@@ -91,7 +91,7 @@ namespace $ {
 
 	const prims = new Set([ 'int', 'float', 'bool', 'text' ])
 
-	const builtins = new Set([ 'assert', 'print', 'after', 'fail', 'failed', 'stdin', 'file', 'write', 'exec', 'serve', 'respond', 'request_method', 'request_path', 'request_body' ])
+	const builtins = new Set([ 'assert', 'print', 'warn', 'after', 'fail', 'failed', 'stdin', 'arg', 'file', 'dir', 'write', 'exec', 'serve', 'exit', 'respond', 'request_method', 'request_path', 'request_body' ])
 
 	export class $bog_wire_check {
 
@@ -536,6 +536,7 @@ namespace $ {
 					size: int,
 					trim: text,
 					chars: list( text ),
+					bytes: list( int ),
 					int: maybe( int ),
 					float: maybe( float ),
 				}
@@ -579,11 +580,11 @@ namespace $ {
 				return maybe( text )
 			}
 
-			if( builtin && callee.name === 'stdin' ) {
-				if( expr.args.length !== 1 ) return this.fail( expr.span, 'stdin takes one int' )
+			if( builtin && ( callee.name === 'stdin' || callee.name === 'arg' ) ) {
+				if( expr.args.length !== 1 ) return this.fail( expr.span, `${ callee.name } takes one int` )
 				const index = this.expr( expr.args[0], scope )
 				if( !fits( index, int ) ) this.fail( expr.args[0].span, `Expected int, got ${ show( index ) }` )
-				this.refs.set( expr, { kind: 'stdin' } )
+				this.refs.set( expr, { kind: callee.name } )
 				return maybe( text )
 			}
 
@@ -595,10 +596,10 @@ namespace $ {
 				return maybe( text )
 			}
 
-			if( builtin && ( callee.name === 'serve' || callee.name === 'respond' ) ) {
+			if( builtin && ( callee.name === 'serve' || callee.name === 'exit' || callee.name === 'respond' ) ) {
 				if( !scope.action ) return this.fail( expr.span, `${ callee.name } is allowed only in action` )
 				this.effects.add( expr )
-				const params = callee.name === 'serve' ? [ int ] : [ int, int, text ]
+				const params = callee.name === 'respond' ? [ int, int, text ] : [ int ]
 				if( expr.args.length !== params.length ) return this.fail( expr.span, `${ callee.name } takes ${ params.map( show ).join( ' and ' ) }` )
 				params.forEach( ( param, index ) => {
 					const type = this.expr( expr.args[ index ], scope )
@@ -608,12 +609,12 @@ namespace $ {
 				return bool
 			}
 
-			if( builtin && callee.name === 'file' ) {
-				if( expr.args.length !== 1 ) return this.fail( expr.span, 'file takes one text' )
+			if( builtin && ( callee.name === 'file' || callee.name === 'dir' ) ) {
+				if( expr.args.length !== 1 ) return this.fail( expr.span, `${ callee.name } takes one text` )
 				const path = this.expr( expr.args[0], scope )
 				if( !fits( path, text ) ) this.fail( expr.args[0].span, `Expected text, got ${ show( path ) }` )
-				this.refs.set( expr, { kind: 'file' } )
-				return maybe( text )
+				this.refs.set( expr, { kind: callee.name } )
+				return callee.name === 'file' ? maybe( text ) : maybe( list( text ) )
 			}
 
 			if( builtin && ( callee.name === 'write' || callee.name === 'exec' ) ) {
@@ -645,7 +646,7 @@ namespace $ {
 				if( expr.args.length !== 1 ) return this.fail( expr.span, `${ callee.name } takes one ${ show( expected ) }` )
 				const type = this.expr( expr.args[0], scope )
 				if( !fits( type, expected ) ) this.fail( expr.args[0].span, `Expected ${ show( expected ) }, got ${ show( type ) }` )
-				this.refs.set( expr, { kind: callee.name as 'assert' | 'print' } )
+				this.refs.set( expr, { kind: callee.name as 'assert' | 'print' | 'warn' } )
 				this.effects.add( expr )
 				return vain
 			}

@@ -18,7 +18,7 @@ namespace $ {
 		'cli prints c'() {
 			const run = $node.child_process.spawnSync( 'node', [ 'bog/wire/cli/-/node.js', 'c', 'bog/wire/demonative/hello' ], { encoding: 'utf8' } )
 			$mol_assert_equal( run.status, 0 )
-			$mol_assert_equal( run.stdout.includes( 'return wire_main( &C_bog_wire_demonative_hello, A_bog_wire_demonative_hello__main );' ), true )
+			$mol_assert_equal( run.stdout.includes( 'return wire_main( &C_bog_wire_demonative_hello, A_bog_wire_demonative_hello__main, argc, argv );' ), true )
 		},
 
 		'cli refuses module without main'() {

@@ -175,7 +175,7 @@ object $bog_wire_self_emit {
 	main_rows() {
 		return mode == "test" && tests.size > 0 ? [ "int main( void ) \{", "\tint failed = 0;", ... tests, "\treturn failed ? 1 : 0;", "\}" ]
 			: mode == "native" && mains.size > 1 ? fail( "wire: more than one action main in .native.wire" )
-			: mode == "native" && mains.size == 1 ? [ "int main( void ) \{", mains.at( 0 ), "\}" ]
+			: mode == "native" && mains.size == 1 ? [ "int main( int argc, char** argv ) \{", mains.at( 0 ), "\}" ]
 			: []
 	}
 
@@ -298,7 +298,7 @@ object $bog_wire_self_emit_owner {
 	}
 
 	main_row( at: int ) {
-		return "\treturn wire_main( &C_{c}, A_{c}__main );"
+		return "\treturn wire_main( &C_{c}, A_{c}__main, argc, argv );"
 	}
 
 	tests() {
@@ -553,13 +553,13 @@ object $bog_wire_self_emit_member {
 			: ref == "assert" ? code.named( code.call_effect( ex( arg( expr, 0 ), st ), "wire_assert( ", ".b, {where( expr )} );" ), "" )
 			: ref == "fail" ? code.fill( code.call_row( ex( arg( expr, 0 ), st ), "wire_fail( ", ", {where( expr.kids.at( 0 ) )} );" ), out, "wire_val {out} = \{ .box = NULL \};" )
 			: ref == "failed" ? trapped( expr, out, "t{st.temps + 1}", code.rows( code.start( code.bump( st ) ), [ "wire_val {out} = \{ .box = NULL \};", "wire_trap t{st.temps + 1};", "wire_trap_begin( &t{st.temps + 1} );", "if( WIRE_SETJMP( t{st.temps + 1}.frame.jump ) == 0 ) \{" ] ) )
-			: ref == "print" ? code.named( code.call_effect( ex( arg( expr, 0 ), st ), "wire_print( ", " );" ), "" )
+			: ref == "print" || ref == "warn" ? code.named( code.call_effect( ex( arg( expr, 0 ), st ), "wire_{ref}( ", " );" ), "" )
 			: ref == "after" && arg( expr, 0 ).kind == "field" ? code.named( code.call_effect( ex( arg( expr, 0 ).kids.at( 0 ), st ), "wire_after( ", ".obj, A_{code.bare( via( of( arg( expr, 0 ).kids.at( 0 ) ) ).name )}__{arg( expr, 0 ).kids.at( 1 ).value} );" ), "" )
 			: ref == "after" ? code.named( code.effect( code.start( st ), "wire_after( self, A_{owner.c}__{arg( expr, 0 ).value} );" ), "" )
-			: ref == "file" ? code.around( ex( arg( expr, 0 ), st ), out, "wire_file( ", " )" )
-			: ref == "stdin" ? code.around( ex( arg( expr, 0 ), st ), out, "wire_stdin( ", ".i )" )
+			: ref == "file" || ref == "dir" ? code.around( ex( arg( expr, 0 ), st ), out, "wire_{ref}( ", " )" )
+			: ref == "stdin" || ref == "arg" ? code.around( ex( arg( expr, 0 ), st ), out, "wire_{ref}( ", ".i )" )
 			: ref == "request_method" || ref == "request_path" || ref == "request_body" ? code.around( ex( arg( expr, 0 ), st ), out, "wire_request_{ref.slice( 8, ref.size )}( ", ".i )" )
-			: ref == "write" || ref == "exec" || ref == "serve" || ref == "respond" ? code.effectful( out, ref, values( arg_nodes( expr, 0, arity( expr ) ), [], 0, st ) )
+			: ref == "write" || ref == "exec" || ref == "serve" || ref == "exit" || ref == "respond" ? code.effectful( out, ref, values( arg_nodes( expr, 0, arity( expr ) ), [], 0, st ) )
 			: ref == "list" ? listed( expr, out, inner, target_of( expr, st, inner ) )
 			: ref == "dict" ? dict_call( expr, out, call_kind( expr, inner ), target_of( expr, st, inner ) )
 			: code.text_op( out, op( expr ), call_kind( expr, inner ), target_of( expr, st, inner ), values( arg_nodes( expr, 0, arity( expr ) ), [], 0, code.state( target_of( expr, st, inner ) ) ) )
@@ -927,7 +927,7 @@ object $bog_wire_self_emit_code {
 	}
 
 	suffixed( outs: list text, name: text, at: int ): list text {
-		return at >= outs.size ? [] : [ "{outs.at( at )}{name == "serve" || name == "respond" && at < 2 ? ".i" : ""}", ... suffixed( outs, name, at + 1 ) ]
+		return at >= outs.size ? [] : [ "{outs.at( at )}{name == "serve" || name == "exit" || name == "respond" && at < 2 ? ".i" : ""}", ... suffixed( outs, name, at + 1 ) ]
 	}
 
 	packed( p: $bog_wire_self_emit_part ) {
@@ -1201,7 +1201,7 @@ object $bog_wire_self_emit_code {
 	}
 
 	raw_step( acc: $bog_wire_self_emit_lit, char: text ) {
-		return $bog_wire_self_emit_lit{ c: "{acc.c}{c_char( char )}", bytes: acc.bytes + char_bytes( char ), escape: false }
+		return $bog_wire_self_emit_lit{ c: "{acc.c}{c_char( char )}", bytes: acc.bytes + char.bytes.size, escape: false }
 	}
 
 	json_step( acc: $bog_wire_self_emit_lit, char: text ) {
@@ -1218,37 +1218,12 @@ object $bog_wire_self_emit_code {
 		return " !#$%&'()*+,-./0123456789:;<=>@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]^_`abcdefghijklmnopqrstuvwxyz\{|\}~".find( char ) != none
 	}
 
-	ascii( char: text ) {
-		return safe( char ) || char == "\"" || char == "\\" || char == "?" || char == "\n" || char == "\r" || char == "\t"
-	}
-
-	char_bytes( char: text ) {
-		return ascii( char ) ? 1 : point( char ) < 2048 ? 2 : 3
-	}
-
 	octal( byte: int ) {
 		return "\\{byte / 64}{byte / 8 % 8}{byte % 8}"
 	}
 
 	c_char( char: text ) {
-		return safe( char ) ? char
-			: char == "\n" ? "\\012"
-			: char == "\r" ? "\\015"
-			: char == "\t" ? "\\011"
-			: char == "\"" ? "\\042"
-			: char == "\\" ? "\\134"
-			: char == "?" ? "\\077"
-			: point( char ) < 0 ? fail( "Can't put {char} into C text" )
-			: point( char ) < 2048 ? "{octal( 192 + point( char ) / 64 )}{octal( 128 + point( char ) % 64 )}"
-			: "{octal( 224 + point( char ) / 4096 )}{octal( 128 + point( char ) / 64 % 64 )}{octal( 128 + point( char ) % 64 )}"
-	}
-
-	offset( table: text, base: int, char: text, rest: int ) {
-		return table.find( char ) == none ? rest : base + ( table.find( char ) ?? 0 )
-	}
-
-	point( char: text ) {
-		return offset( " ¡¢£¤¥¦§¨©ª«¬ ®¯°±²³´µ¶·¸¹º»¼½¾¿ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖ×ØÙÚÛÜÝÞßàáâãäåæçèéêëìíîïðñòóôõö÷øùúûüýþÿĀāĂăĄąĆćĈĉĊċČčĎďĐđĒēĔĕĖėĘęĚěĜĝĞğĠġĢģĤĥĦħĨĩĪīĬĭĮįİıĲĳĴĵĶķĸĹĺĻļĽľĿŀŁłŃńŅņŇňŉŊŋŌōŎŏŐőŒœŔŕŖŗŘřŚśŜŝŞşŠšŢţŤťŦŧŨũŪūŬŭŮůŰűŲųŴŵŶŷŸŹźŻżŽžſƀƁƂƃƄƅƆƇƈƉƊƋƌƍƎƏƐƑƒƓƔƕƖƗƘƙƚƛƜƝƞƟƠơƢƣƤƥƦƧƨƩƪƫƬƭƮƯưƱƲƳƴƵƶƷƸƹƺƻƼƽƾƿǀǁǂǃǄǅǆǇǈǉǊǋǌǍǎǏǐǑǒǓǔǕǖǗǘǙǚǛǜǝǞǟǠǡǢǣǤǥǦǧǨǩǪǫǬǭǮǯǰǱǲǳǴǵǶǷǸǹǺǻǼǽǾǿȀȁȂȃȄȅȆȇȈȉȊȋȌȍȎȏȐȑȒȓȔȕȖȗȘșȚțȜȝȞȟȠȡȢȣȤȥȦȧȨȩȪȫȬȭȮȯȰȱȲȳȴȵȶȷȸȹȺȻȼȽȾȿɀɁɂɃɄɅɆɇɈɉɊɋɌɍɎɏɐɑɒɓɔɕɖɗɘəɚɛɜɝɞɟɠɡɢɣɤɥɦɧɨɩɪɫɬɭɮɯɰɱɲɳɴɵɶɷɸɹɺɻɼɽɾɿʀʁʂʃʄʅʆʇʈʉʊʋʌʍʎʏʐʑʒʓʔʕʖʗʘʙʚʛʜʝʞʟʠʡʢʣʤʥʦʧʨʩʪʫʬʭʮʯʰʱʲʳʴʵʶʷʸʹʺʻʼʽʾʿˀˁ˂˃˄˅ˆˇˈˉˊˋˌˍˎˏːˑ˒˓˔˕˖˗˘˙˚˛˜˝˞˟ˠˡˢˣˤ˥˦˧˨˩˪˫ˬ˭ˮ˯˰˱˲˳˴˵˶˷˸˹˺˻˼˽˾˿̴̵̶̷̸̡̢̧̨̛̖̗̘̙̜̝̞̟̠̣̤̥̦̩̪̫̬̭̮̯̰̱̲̳̹̺̻̼͇͈͉͍͎̀́̂̃̄̅̆̇̈̉̊̋̌̍̎̏̐̑̒̓̔̽̾̿̀́͂̓̈́͆͊͋͌̕̚ͅ͏͓͔͕͖͙͚͐͑͒͗͛ͣͤͥͦͧͨͩͪͫͬͭͮͯ͘͜͟͢͝͞͠͡ͰͱͲͳʹ͵Ͷͷ͸͹ͺͻͼͽ;Ϳ΀΁΂΃΄΅Ά·ΈΉΊ΋Ό΍ΎΏΐΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡ΢ΣΤΥΦΧΨΩΪΫάέήίΰαβγδεζηθικλμνξοπρςστυφχψωϊϋόύώϏϐϑϒϓϔϕϖϗϘϙϚϛϜϝϞϟϠϡϢϣϤϥϦϧϨϩϪϫϬϭϮϯϰϱϲϳϴϵ϶ϷϸϹϺϻϼϽϾϿЀЁЂЃЄЅІЇЈЉЊЋЌЍЎЏАБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдежзийклмнопрстуфхцчшщъыьэюяѐёђѓєѕіїјљњћќѝўџѠѡѢѣѤѥѦѧѨѩѪѫѬѭѮѯѰѱѲѳѴѵѶѷѸѹѺѻѼѽѾѿҀҁ҂҃҄҅҆҇҈҉ҊҋҌҍҎҏҐґҒғҔҕҖҗҘҙҚқҜҝҞҟҠҡҢңҤҥҦҧҨҩҪҫҬҭҮүҰұҲҳҴҵҶҷҸҹҺһҼҽҾҿӀӁӂӃӄӅӆӇӈӉӊӋӌӍӎӏӐӑӒӓӔӕӖӗӘәӚӛӜӝӞӟӠӡӢӣӤӥӦӧӨөӪӫӬӭӮӯӰӱӲӳӴӵӶӷӸӹӺӻӼӽӾӿ", 160, char, offset( "                ‐‑‒–—―‖‗‘’‚‛“”„‟†‡•‣․‥…‧        ‰‱′″‴‵‶‷‸‹›※‼‽‾‿⁀⁁⁂⁃⁄⁅⁆⁇⁈⁉⁊⁋⁌⁍⁎⁏⁐⁑⁒⁓⁔⁕⁖⁗⁘⁙⁚⁛⁜⁝⁞                 ", 8192, char, offset( "←↑→↓↔↕↖↗↘↙↚↛↜↝↞↟↠↡↢↣↤↥↦↧↨↩↪↫↬↭↮↯↰↱↲↳↴↵↶↷↸↹↺↻↼↽↾↿⇀⇁⇂⇃⇄⇅⇆⇇⇈⇉⇊⇋⇌⇍⇎⇏⇐⇑⇒⇓⇔⇕⇖⇗⇘⇙⇚⇛⇜⇝⇞⇟⇠⇡⇢⇣⇤⇥⇦⇧⇨⇩⇪⇫⇬⇭⇮⇯⇰⇱⇲⇳⇴⇵⇶⇷⇸⇹⇺⇻⇼⇽⇾⇿", 8592, char, -1 ) ) )
+		return safe( char ) ? char : char.bytes.map( octal ).join( "" )
 	}
 
 }

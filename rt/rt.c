@@ -9,6 +9,7 @@
 #include <process.h>
 #else
 #include <arpa/inet.h>
+#include <dirent.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <signal.h>
@@ -28,6 +29,8 @@ int wire_failures = 0;
 static const wire_type text_type = { WIRE_TEXT, NULL, 0, NULL };
 static const wire_type int_type = { WIRE_INT, NULL, 0, NULL };
 static const wire_type maybe_text_type = { WIRE_MAYBE, &text_type, 0, NULL };
+static const wire_type list_text_type = { WIRE_LIST, &text_type, 0, NULL };
+static const wire_type maybe_list_text_type = { WIRE_MAYBE, &list_text_type, 0, NULL };
 
 static void fail( const char* message ) {
 	fflush( stdout );
@@ -464,6 +467,14 @@ wire_val wire_text_chars( const wire_type* type, wire_val text ) {
 		wire_list_add( &builder, text_temp( own->bytes + index, end - index ) );
 		index = end;
 	}
+	return wire_list_end( &builder );
+}
+
+wire_val wire_text_bytes( const wire_type* type, wire_val text ) {
+	wire_text* own = ( wire_text* ) text.box;
+	wire_list_builder builder;
+	wire_list_begin_cap( &builder, type, own->len );
+	for( int64_t i = 0; i < own->len; ++i ) wire_list_add( &builder, ( wire_val ){ .i = ( unsigned char ) own->bytes[ i ] } );
 	return wire_list_end( &builder );
 }
 
@@ -2535,6 +2546,78 @@ int64_t wire_exec( wire_val command, wire_val args ) {
 	return code;
 }
 
+static int name_cmp( const void* left, const void* right ) {
+	return strcmp( *( char* const* ) left, *( char* const* ) right );
+}
+
+wire_val wire_dir( wire_val path ) {
+	const char* dir = ( ( wire_text* ) path.box )->bytes;
+	char** names = NULL;
+	int64_t len = 0;
+	int64_t cap = 0;
+
+#ifdef _WIN32
+	wire_buf mask = { 0 };
+	wire_buf_lit( &mask, dir, strlen( dir ) );
+	wire_buf_lit( &mask, "/*", 3 );
+	struct _finddata_t found;
+	intptr_t handle = _findfirst( mask.data, &found );
+	free( mask.data );
+	if( handle == -1 ) return ( wire_val ){ .box = NULL };
+	do {
+		const char* name = found.name;
+#else
+	DIR* handle = opendir( dir );
+	if( !handle ) return ( wire_val ){ .box = NULL };
+	struct dirent* entry;
+	while( ( entry = readdir( handle ) ) ) {
+		const char* name = entry->d_name;
+#endif
+		if( !strcmp( name, "." ) || !strcmp( name, ".." ) ) continue;
+		if( len == cap ) {
+			cap = cap * 2 + 16;
+			names = grow( names, sizeof( char* ) * cap );
+		}
+		size_t size = strlen( name ) + 1;
+		names[ len ] = grow( NULL, size );
+		memcpy( names[ len++ ], name, size );
+#ifdef _WIN32
+	} while( _findnext( handle, &found ) == 0 );
+	_findclose( handle );
+#else
+	}
+	closedir( handle );
+#endif
+
+	if( len ) qsort( names, len, sizeof( char* ), name_cmp );
+
+	wire_list_builder builder;
+	wire_list_begin_cap( &builder, &list_text_type, len );
+	for( int64_t i = 0; i < len; ++i ) {
+		wire_list_add( &builder, text_temp( names[ i ], strlen( names[ i ] ) ) );
+		free( names[ i ] );
+	}
+	free( names );
+
+	return wire_some_new( &maybe_list_text_type, wire_list_end( &builder ) );
+}
+
+static int args_len = 0;
+static char** args_all = NULL;
+
+wire_val wire_arg( int64_t index ) {
+	if( index < 0 || index + 1 >= args_len ) return ( wire_val ){ .box = NULL };
+	const char* arg = args_all[ index + 1 ];
+	return wire_some_new( &maybe_text_type, text_temp( arg, strlen( arg ) ) );
+}
+
+static int64_t exit_code = 0;
+
+bool wire_exit( int64_t code ) {
+	exit_code = code;
+	return true;
+}
+
 void wire_assert( bool ok, const char* where ) {
 	if( ok ) return;
 	wire_failures += 1;
@@ -2546,6 +2629,13 @@ void wire_print( wire_val text ) {
 	wire_text* own = ( wire_text* ) text.box;
 	fwrite( own->bytes, 1, own->len, stdout );
 	fputc( '\n', stdout );
+}
+
+void wire_warn( wire_val text ) {
+	wire_text* own = ( wire_text* ) text.box;
+	fflush( stdout );
+	fwrite( own->bytes, 1, own->len, stderr );
+	fputc( '\n', stderr );
 }
 
 typedef struct {
@@ -2679,7 +2769,9 @@ static void run( wire_obj* root, wire_action action ) {
 	wire_sync();
 }
 
-int wire_main( const wire_class* cls, wire_action action ) {
+int wire_main( const wire_class* cls, wire_action action, int argc, char** argv ) {
+	args_len = argc;
+	args_all = argv;
 	stdin_ensure();
 	run( wire_obj_new( cls, true ), action );
 
@@ -2692,7 +2784,7 @@ int wire_main( const wire_class* cls, wire_action action ) {
 		return 1;
 	}
 
-	return wire_failures ? 1 : 0;
+	return wire_failures ? 1 : ( int ) exit_code;
 }
 
 int wire_test( const char* name, const wire_class* cls, wire_action action ) {
