@@ -3,10 +3,10 @@ name = "Wire"
 version = "0.1.0"
 schema_version = 1
 authors = ["novgorodcev.k"]
-description = "Подсветка языка wire ($bog_wire)"
+description = "Подсветка языка wire ($wire)"
 repository = "https://github.com/b-on-g/wire"
 
 [grammars.wire]
-repository = "file:///Users/cmyser/code/mam/bog/wire"
+repository = "file:///Users/cmyser/code/mam/wire"
 rev = "964c874bfab3944a912f116a79b33468999b0d5e"
 path = "zed/grammar"

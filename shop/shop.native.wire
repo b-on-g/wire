@@ -1,7 +1,7 @@
-object $bog_wire_shop_app {
+object $wire_shop_app {
 
 	solid shop() {
-		return $bog_wire_shop()
+		return $wire_shop()
 	}
 
 	action show() {

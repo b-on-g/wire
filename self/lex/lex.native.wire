@@ -1,7 +1,7 @@
-object $bog_wire_self_lex_main {
+object $wire_self_lex_main {
 
 	lexer() {
-		return $bog_wire_self_lex()
+		return $wire_self_lex()
 	}
 
 	action main() {

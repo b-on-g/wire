@@ -1,12 +1,12 @@
 namespace $ {
 
 	function kinds( source: string ) {
-		return $bog_wire_lex( source ).map( token => `${ token.kind }:${ token.text }` )
+		return $wire_lex( source ).map( token => `${ token.kind }:${ token.text }` )
 	}
 
 	function failure( source: string ) {
 		try {
-			$bog_wire_lex( source )
+			$wire_lex( source )
 		} catch( error: any ) {
 			return `${ error.reason } ${ error.span.row }:${ error.span.col }`
 		}
@@ -16,8 +16,8 @@ namespace $ {
 	$mol_test({
 
 		'names, fqns, numbers and puncts'() {
-			$mol_assert_equal( kinds( 'solid items( next?: list $bog_wire_lex_x ) = next ?? [ 1, 2.5 ]' ), [
-				'name:solid', 'name:items', 'punct:(', 'name:next', 'punct:?', 'punct::', 'name:list', 'fqn:$bog_wire_lex_x', 'punct:)',
+			$mol_assert_equal( kinds( 'solid items( next?: list $wire_lex_x ) = next ?? [ 1, 2.5 ]' ), [
+				'name:solid', 'name:items', 'punct:(', 'name:next', 'punct:?', 'punct::', 'name:list', 'fqn:$wire_lex_x', 'punct:)',
 				'punct:=', 'name:next', 'punct:??', 'punct:[', 'number:1', 'punct:,', 'number:2.5', 'punct:]', 'end:',
 			] )
 		},
@@ -33,9 +33,9 @@ namespace $ {
 		},
 
 		'spans count rows and cols'() {
-			const tokens = $bog_wire_lex( 'object $bog_wire_lex_x {\n\tqty = 1\n}' )
+			const tokens = $wire_lex( 'object $wire_lex_x {\n\tqty = 1\n}' )
 			$mol_assert_equal( tokens.map( token => `${ token.text }@${ token.span.row }:${ token.span.col }` ), [
-				'object@1:1', '$bog_wire_lex_x@1:8', '{@1:24', 'qty@2:2', '=@2:6', '1@2:8', '}@3:1', '@3:2',
+				'object@1:1', '$wire_lex_x@1:8', '{@1:20', 'qty@2:2', '=@2:6', '1@2:8', '}@3:1', '@3:2',
 			] )
 		},
 

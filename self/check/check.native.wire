@@ -1,11 +1,11 @@
-object $bog_wire_self_check_main {
+object $wire_self_check_main {
 
 	paths( at: int ): list text {
 		return ( stdin( at ) ?? "" ) == "" ? [] : [ stdin( at ) ?? "", ... paths( at + 1 ) ]
 	}
 
 	checker() {
-		return $bog_wire_self_check{
+		return $wire_self_check{
 			paths <= paths( 0 )
 		}
 	}

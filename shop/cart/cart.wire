@@ -1,15 +1,15 @@
-type $bog_wire_shop_cart_item {
+type $wire_shop_cart_item {
 	sku: text
 	qty: int
 }
 
-object $bog_wire_shop_cart {
+object $wire_shop_cart {
 
-	solid items( next?: list $bog_wire_shop_cart_item ) {
+	solid items( next?: list $wire_shop_cart_item ) {
 		return next ?? []
 	}
 
-	sku_of( item: $bog_wire_shop_cart_item ) {
+	sku_of( item: $wire_shop_cart_item ) {
 		return item.sku
 	}
 
@@ -27,7 +27,7 @@ object $bog_wire_shop_cart {
 
 	action set( sku: text, count: int ) {
 		items( count > 0
-			? items.upsert( sku_of, sku, $bog_wire_shop_cart_item{ sku, qty: count } )
+			? items.upsert( sku_of, sku, $wire_shop_cart_item{ sku, qty: count } )
 			: items.drop( sku_of, sku )
 		)
 	}

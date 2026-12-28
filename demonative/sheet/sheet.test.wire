@@ -1,7 +1,7 @@
-object $bog_wire_demonative_sheet_test {
+object $wire_demonative_sheet_test {
 
 	sheet() {
-		return $bog_wire_demonative_sheet()
+		return $wire_demonative_sheet()
 	}
 
 	action chain_follows_source() {

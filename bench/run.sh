@@ -1,15 +1,15 @@
 #!/bin/zsh
 set -e
 
-here=${0:A:h}
-root=${here:h:h:h}
+here=${0:a:h}
+root=${here:h:h}
 out=$here/-
 sizes=( ${=@:-1000 10000 100000} )
 runs=5
 
 mkdir -p $out
 
-( cd $root && node bog/wire/cli/-/node.js build bog/wire/bench > /dev/null )
+( cd $root && node wire/cli/-/node.js build wire/bench > /dev/null )
 cargo build --release --quiet --manifest-path $here/rust-wire/Cargo.toml --target-dir $out/rust-wire
 ( cd $here/go && go build -o $out/go . )
 rustc -C opt-level=3 -o $out/rust $here/rust/main.rs
@@ -41,7 +41,7 @@ measure() {
 
 {
 	measure wire $here/-/native
-	measure rust-wire $out/rust-wire/release/bog_wire_bench
+	measure rust-wire $out/rust-wire/release/wire_bench
 	measure node node $here/node/bench.cjs
 	measure go $out/go
 	measure rust $out/rust

@@ -1,4 +1,4 @@
-object $bog_wire_demonative_command {
+object $wire_demonative_command {
 
 	source: text
 

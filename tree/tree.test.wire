@@ -1,37 +1,37 @@
-type $bog_wire_tree_span {
+type $wire_tree_span {
 	row: int
 	col: int
 }
 
-type $bog_wire_tree_node {
+type $wire_tree_node {
 	kind: text
 	value: text
-	kids: list $bog_wire_tree_node
-	span: $bog_wire_tree_span
+	kids: list $wire_tree_node
+	span: $wire_tree_span
 }
 
-type $bog_wire_tree_chain {
+type $wire_tree_chain {
 	value: int
-	next: $bog_wire_tree_chain?
+	next: $wire_tree_chain?
 }
 
-type $bog_wire_tree_named {
+type $wire_tree_named {
 	name: text
-	kids: dict text $bog_wire_tree_named
+	kids: dict text $wire_tree_named
 }
 
-object $bog_wire_tree_test {
+object $wire_tree_test {
 
 	span( row: int ) {
-		return $bog_wire_tree_span{ row, col: 1 }
+		return $wire_tree_span{ row, col: 1 }
 	}
 
 	leaf( value: text, row: int ) {
-		return $bog_wire_tree_node{ kind: "leaf", value, kids: [], span: span( row ) }
+		return $wire_tree_node{ kind: "leaf", value, kids: [], span: span( row ) }
 	}
 
-	sum( kids: list $bog_wire_tree_node, row: int ) {
-		return $bog_wire_tree_node{ kind: "sum", value: "", kids, span: span( row ) }
+	sum( kids: list $wire_tree_node, row: int ) {
+		return $wire_tree_node{ kind: "sum", value: "", kids, span: span( row ) }
 	}
 
 	sample() {
@@ -46,36 +46,36 @@ object $bog_wire_tree_test {
 		return sum( [ leaf( "1", 1 ), sum( [ leaf( "2", 2 ), leaf( "4", 3 ) ], 2 ) ], 1 )
 	}
 
-	size( node: $bog_wire_tree_node ): int {
+	size( node: $wire_tree_node ): int {
 		return 1 + node.kids.map( size ).sum
 	}
 
-	show( node: $bog_wire_tree_node ): text {
+	show( node: $wire_tree_node ): text {
 		return node.kids.size == 0 ? node.value : "({node.kind} {node.kids.map( show ).join( " " )})"
 	}
 
-	total( node: $bog_wire_tree_node ): int {
+	total( node: $wire_tree_node ): int {
 		return ( node.value.int ?? 0 ) + node.kids.map( total ).sum
 	}
 
-	seen( node: $bog_wire_tree_node, next?: int ) {
+	seen( node: $wire_tree_node, next?: int ) {
 		return next ?? 0
 	}
 
-	chain( count: int ): $bog_wire_tree_chain? {
-		return count == 0 ? none : $bog_wire_tree_chain{ value: count, next: chain( count - 1 ) }
+	chain( count: int ): $wire_tree_chain? {
+		return count == 0 ? none : $wire_tree_chain{ value: count, next: chain( count - 1 ) }
 	}
 
-	length( chain: $bog_wire_tree_chain? ): int {
+	length( chain: $wire_tree_chain? ): int {
 		return chain == none ? 0 : 1 + length( chain?.next )
 	}
 
 	family() {
-		return $bog_wire_tree_named{
+		return $wire_tree_named{
 			name: "root"
 			kids: [
-				"a": $bog_wire_tree_named{ name: "a", kids: [:] },
-				"b": $bog_wire_tree_named{ name: "b", kids: [ "c": $bog_wire_tree_named{ name: "c", kids: [:] } ] },
+				"a": $wire_tree_named{ name: "a", kids: [:] },
+				"b": $wire_tree_named{ name: "b", kids: [ "c": $wire_tree_named{ name: "c", kids: [:] } ] },
 			]
 		}
 	}

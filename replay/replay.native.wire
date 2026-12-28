@@ -1,4 +1,4 @@
-object $bog_wire_replay {
+object $wire_replay {
 
 	solid flag( next?: bool ) {
 		return next ?? false

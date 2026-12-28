@@ -1,4 +1,4 @@
-object $bog_wire_cmd_main {
+object $wire_cmd_main {
 
 	words( at: int ): list text {
 		return arg( at ) == none ? [] : [ arg( at ) ?? "", ... words( at + 1 ) ]
@@ -20,11 +20,24 @@ object $bog_wire_cmd_main {
 		return path.size > 1 && path.slice( path.size - 1, path.size ) == "/" ? trimmed( path.slice( 0, path.size - 1 ) ) : path
 	}
 
+	up( depth: int ): text {
+		return depth <= 1 ? ".." : "{up( depth - 1 )}/.."
+	}
+
+	found( depth: int ): text {
+		return depth > 64 ? "" : file( depth == 0 ? ".meta.tree" : "{up( depth )}/.meta.tree" ) != none ? ( depth == 0 ? "" : up( depth ) ) : found( depth + 1 )
+	}
+
+	root() {
+		return found( 0 )
+	}
+
 	cmd() {
-		return $bog_wire_cmd{
+		return $wire_cmd{
 			command <= plain( 0 ).get( 0 ) ?? ""
 			pack <= trimmed( plain( 0 ).get( 1 ) ?? "" )
 			triple <= triple( 0 )
+			root <= root
 		}
 	}
 
@@ -32,6 +45,13 @@ object $bog_wire_cmd_main {
 		if !cmd.known {
 			warn( "usage: wire build|test|c <module> [--target <zig-target>]" )
 			exit( 2 )
+		} else if cmd.clone != "" {
+			warn( "git clone {cmd.meta.url( cmd.clone )} {cmd.meta.rooted( cmd.clone )}" )
+			if exec( "git", cmd.clone_args ) != 0 {
+				exit( 1 )
+			} else {
+				after( main )
+			}
 		} else if cmd.errors != "" {
 			warn( cmd.errors )
 			exit( 1 )

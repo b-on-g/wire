@@ -1,12 +1,12 @@
-type $bog_wire_fold_item { name: text, qty: int }
+type $wire_fold_item { name: text, qty: int }
 
-object $bog_wire_fold_test {
+object $wire_fold_test {
 
 	add( acc: int, item: int ) {
 		return acc + item
 	}
 
-	cost( acc: int, item: $bog_wire_fold_item ) {
+	cost( acc: int, item: $wire_fold_item ) {
 		return acc + item.qty * 2
 	}
 
@@ -28,7 +28,7 @@ object $bog_wire_fold_test {
 	}
 
 	action folds_records() {
-		assert( [ $bog_wire_fold_item{ name: "a", qty: 1 }, $bog_wire_fold_item{ name: "b", qty: 4 } ].fold( cost, 0 ) == 10 )
+		assert( [ $wire_fold_item{ name: "a", qty: 1 }, $wire_fold_item{ name: "b", qty: 4 } ].fold( cost, 0 ) == 10 )
 	}
 
 	action folds_texts_and_lists() {

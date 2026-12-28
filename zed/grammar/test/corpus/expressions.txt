@@ -2,7 +2,7 @@
 Operators and members
 ================================================================================
 
-object $bog_wire_demo {
+object $wire_demo {
 	value() {
 		return -a + b * c >= d && x?.y.z( 1, 2.5 ) != none || self.ok
 	}
@@ -46,7 +46,7 @@ object $bog_wire_demo {
 Text with interpolation and escapes
 ================================================================================
 
-object $bog_wire_demo {
+object $wire_demo {
 	label() {
 		return "total {sum ?? "?"} \{ \} \" \\ \n\r\t"
 	}
@@ -85,7 +85,7 @@ object $bog_wire_demo {
 Lists and dicts
 ================================================================================
 
-object $bog_wire_demo {
+object $wire_demo {
 	all() {
 		return [ [ ... items, 1, ], [:], [ "a": 1, "b": 2 ] ]
 	}
@@ -120,12 +120,12 @@ object $bog_wire_demo {
 Records and bindings
 ================================================================================
 
-object $bog_wire_demo {
+object $wire_demo {
 	point() {
-		return $bog_wire_demo_point{ x, y: 2 }
+		return $wire_demo_point{ x, y: 2 }
 	}
 	line( sku: text ) {
-		return $bog_wire_demo_line {
+		return $wire_demo_line {
 			sku <= sku
 			owner <= self
 		}

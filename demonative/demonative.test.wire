@@ -1,7 +1,7 @@
-object $bog_wire_demonative_test {
+object $wire_demonative_test {
 
 	app() {
-		return $bog_wire_demonative()
+		return $wire_demonative()
 	}
 
 	action exec_sets_and_clears() {

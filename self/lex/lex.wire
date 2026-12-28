@@ -1,4 +1,4 @@
-type $bog_wire_self_lex_token {
+type $wire_self_lex_token {
 	kind: text
 	text: text
 	row: int
@@ -6,21 +6,21 @@ type $bog_wire_self_lex_token {
 	size: int
 }
 
-type $bog_wire_self_lex_state {
+type $wire_self_lex_state {
 	source: text
 	index: int
 	resume: int
 	row: int
 	col: int
-	tokens: list $bog_wire_self_lex_token
+	tokens: list $wire_self_lex_token
 	stop: text?
 	puncts: dict text int
 }
 
-object $bog_wire_self_lex {
+object $wire_self_lex {
 
 	start( source: text ) {
-		return $bog_wire_self_lex_state{
+		return $wire_self_lex_state{
 			source
 			index: 0
 			resume: 0
@@ -82,15 +82,15 @@ object $bog_wire_self_lex {
 			: text_end( source, at + 1, depth )
 	}
 
-	punct_size( state: $bog_wire_self_lex_state ) {
+	punct_size( state: $wire_self_lex_state ) {
 		return state.puncts.get( state.source.slice( state.index, state.index + 3 ) )
 			?? state.puncts.get( state.source.slice( state.index, state.index + 2 ) )
 			?? state.puncts.get( state.source.slice( state.index, state.index + 1 ) )
 			?? 0
 	}
 
-	lexeme( state: $bog_wire_self_lex_state, kind: text, to: int ) {
-		return $bog_wire_self_lex_token{
+	lexeme( state: $wire_self_lex_state, kind: text, to: int ) {
+		return $wire_self_lex_token{
 			kind
 			text: state.source.slice( state.index, to )
 			row: state.row
@@ -99,8 +99,8 @@ object $bog_wire_self_lex {
 		}
 	}
 
-	skip( state: $bog_wire_self_lex_state ) {
-		return $bog_wire_self_lex_state{
+	skip( state: $wire_self_lex_state ) {
+		return $wire_self_lex_state{
 			source: state.source
 			index: state.index + 1
 			resume: state.resume
@@ -112,8 +112,8 @@ object $bog_wire_self_lex {
 		}
 	}
 
-	space( state: $bog_wire_self_lex_state, row: int, col: int ) {
-		return $bog_wire_self_lex_state{
+	space( state: $wire_self_lex_state, row: int, col: int ) {
+		return $wire_self_lex_state{
 			source: state.source
 			index: state.index + 1
 			resume: state.index + 1
@@ -125,8 +125,8 @@ object $bog_wire_self_lex {
 		}
 	}
 
-	take( state: $bog_wire_self_lex_state, token: $bog_wire_self_lex_token, size: int ) {
-		return $bog_wire_self_lex_state{
+	take( state: $wire_self_lex_state, token: $wire_self_lex_token, size: int ) {
+		return $wire_self_lex_state{
 			source: state.source
 			index: state.index + 1
 			resume: state.index + size
@@ -138,8 +138,8 @@ object $bog_wire_self_lex {
 		}
 	}
 
-	fail( state: $bog_wire_self_lex_state, reason: text ) {
-		return $bog_wire_self_lex_state{
+	fail( state: $wire_self_lex_state, reason: text ) {
+		return $wire_self_lex_state{
 			source: state.source
 			index: state.index + 1
 			resume: state.resume
@@ -151,23 +151,23 @@ object $bog_wire_self_lex {
 		}
 	}
 
-	word( state: $bog_wire_self_lex_state, kind: text, to: int ) {
+	word( state: $wire_self_lex_state, kind: text, to: int ) {
 		return take( state, lexeme( state, kind, to ), to - state.index )
 	}
 
-	dollar( state: $bog_wire_self_lex_state ) {
+	dollar( state: $wire_self_lex_state ) {
 		return name_end( state.source, state.index + 1 ) == state.index + 1
 			? fail( state, "Expected name after $" )
 			: word( state, "fqn", name_end( state.source, state.index + 1 ) )
 	}
 
-	quote( state: $bog_wire_self_lex_state ) {
+	quote( state: $wire_self_lex_state ) {
 		return quote_close( state, text_end( state.source, state.index + 1, 0 ) )
 	}
 
-	quote_close( state: $bog_wire_self_lex_state, close: int ) {
+	quote_close( state: $wire_self_lex_state, close: int ) {
 		return state.source.slice( close, close + 1 ) == "\""
-			? take( state, $bog_wire_self_lex_token{
+			? take( state, $wire_self_lex_token{
 				kind: "text"
 				text: state.source.slice( state.index + 1, close )
 				row: state.row
@@ -177,17 +177,17 @@ object $bog_wire_self_lex {
 			: fail( state, "Unclosed text" )
 	}
 
-	punct( state: $bog_wire_self_lex_state ) {
+	punct( state: $wire_self_lex_state ) {
 		return punct_take( state, punct_size( state ) )
 	}
 
-	punct_take( state: $bog_wire_self_lex_state, size: int ) {
+	punct_take( state: $wire_self_lex_state, size: int ) {
 		return size > 0
 			? word( state, "punct", state.index + size )
 			: fail( state, "Unexpected \"{ state.source.slice( state.index, state.index + 1 ) == "\\" ? "\\\\" : state.source.slice( state.index, state.index + 1 ) }\"" )
 	}
 
-	scan( state: $bog_wire_self_lex_state, char: text ) {
+	scan( state: $wire_self_lex_state, char: text ) {
 		return char == "\n" ? space( state, state.row + 1, 1 )
 			: char == " " || char == "\t" || char == "\r" ? space( state, state.row, state.col + 1 )
 			: name_start( char ) ? word( state, "name", name_end( state.source, state.index ) )
@@ -197,15 +197,15 @@ object $bog_wire_self_lex {
 			: punct( state )
 	}
 
-	step( state: $bog_wire_self_lex_state, char: text ) {
+	step( state: $wire_self_lex_state, char: text ) {
 		return state.index < state.resume || state.stop != none ? skip( state ) : scan( state, char )
 	}
 
-	show( token: $bog_wire_self_lex_token ) {
+	show( token: $wire_self_lex_token ) {
 		return "{token.kind} {token.row} {token.col} {token.size} {token.text}"
 	}
 
-	final( source: text ): $bog_wire_self_lex_state {
+	final( source: text ): $wire_self_lex_state {
 		return source.chars.fold( step, start( source ) )
 	}
 

@@ -1,8 +1,8 @@
-object $bog_wire_shop_line {
+object $wire_shop_line {
 
 	sku: text
-	cart: $bog_wire_shop_cart
-	catalog: $bog_wire_shop_catalog
+	cart: $wire_shop_cart
+	catalog: $wire_shop_catalog
 
 	qty() {
 		return cart.qty( sku )

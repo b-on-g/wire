@@ -1,7 +1,7 @@
-object $bog_wire_bench_line {
+object $wire_bench_line {
 
 	id: int
-	orders: $bog_wire_bench_orders
+	orders: $wire_bench_orders
 
 	qty(): int {
 		return orders.order( id )
@@ -9,7 +9,7 @@ object $bog_wire_bench_line {
 
 }
 
-object $bog_wire_bench_orders {
+object $wire_bench_orders {
 
 	solid ids( next?: dict int bool ) {
 		return next ?? [:]
@@ -20,12 +20,12 @@ object $bog_wire_bench_orders {
 	}
 
 	line( id: int ) {
-		return $bog_wire_bench_line {
+		return $wire_bench_line {
 			orders <= self
 		}
 	}
 
-	line_qty( line: $bog_wire_bench_line ): int {
+	line_qty( line: $wire_bench_line ): int {
 		return line.qty
 	}
 

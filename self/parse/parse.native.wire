@@ -1,7 +1,7 @@
-object $bog_wire_self_parse_main {
+object $wire_self_parse_main {
 
 	parser( source: text ) {
-		return $bog_wire_self_parse{
+		return $wire_self_parse{
 			source <= source
 			row0 <= 1
 			col0 <= 1

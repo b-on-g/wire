@@ -1,4 +1,4 @@
-object $bog_wire_maybe_item {
+object $wire_maybe_item {
 
 	name: text
 
@@ -12,10 +12,10 @@ object $bog_wire_maybe_item {
 
 }
 
-object $bog_wire_maybe_test {
+object $wire_maybe_test {
 
 	found( name: text ) {
-		return name == "x" ? $bog_wire_maybe_item() : none
+		return name == "x" ? $wire_maybe_item() : none
 	}
 
 	word( text: text ) {

@@ -1,7 +1,7 @@
-object $bog_wire_salt_test {
+object $wire_salt_test {
 
 	salt() {
-		return $bog_wire_salt()
+		return $wire_salt()
 	}
 
 	action free_is_total_minus_orders() {

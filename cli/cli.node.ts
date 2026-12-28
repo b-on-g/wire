@@ -13,7 +13,7 @@ namespace $ {
 		return path
 	}
 
-	export function $bog_wire_cli_files( root: string, pack: string, mode: 'test' | 'native' ) {
+	export function $wire_cli_files( root: string, pack: string, mode: 'test' | 'native' ) {
 		const uris = [] as string[]
 		const seen = new Set< string >()
 		const queue = [ pack ]
@@ -42,7 +42,7 @@ namespace $ {
 		return uris
 	}
 
-	const emitter = 'bog/wire/self/emit'
+	const emitter = 'wire/self/emit'
 
 	function native( root: string, binary: string, mode: Mode, pack: string, uris: string[] ) {
 		const input = [ mode, pack, ... uris ].join( '\n' ) + '\n'
@@ -51,16 +51,16 @@ namespace $ {
 	}
 
 	function bootstrap( root: string ): number {
-		const status = $bog_wire_cli([ 'build', emitter ], root )
+		const status = $wire_cli([ 'build', emitter ], root )
 		if( status !== 0 ) return status
 
-		const uris = $bog_wire_cli_files( root, emitter, 'native' )
+		const uris = $wire_cli_files( root, emitter, 'native' )
 		const stage1 = native( root, `${ emitter }/-/native`, 'native', emitter, uris )
 
 		const out = $node.path.join( root, emitter, '-', 'wire', 'self' )
 		$node.fs.mkdirSync( out, { recursive: true } )
 		$node.fs.writeFileSync( $node.path.join( out, 'main.c' ), stage1 )
-		for( const file of [ 'rt.c', 'rt.h', 'hamt.c', 'hamt.h' ] ) $node.fs.copyFileSync( $node.path.join( root, 'bog/wire/rt', file ), $node.path.join( out, file ) )
+		for( const file of [ 'rt.c', 'rt.h', 'hamt.c', 'hamt.h' ] ) $node.fs.copyFileSync( $node.path.join( root, 'wire/rt', file ), $node.path.join( out, file ) )
 		const cc = $node.child_process.spawnSync( 'zig', [ 'cc', '-std=c11', '-O2', '-o', 'self', 'main.c', 'rt.c', 'hamt.c' ], { cwd: out, stdio: 'inherit' } )
 		if( cc.status !== 0 ) return cc.status ?? 1
 
@@ -74,7 +74,7 @@ namespace $ {
 		return 0
 	}
 
-	export function $bog_wire_cli( args: string[], root = $node.process.cwd() ): number {
+	export function $wire_cli( args: string[], root = $node.process.cwd() ): number {
 		if( args[0] === 'bootstrap' ) return bootstrap( root )
 
 		const own = args[0] === 'self'
@@ -92,23 +92,23 @@ namespace $ {
 
 		const pack = target.replace( /\/+$/, '' )
 		const mode: Mode = command === 'test' ? 'test' : 'native'
-		const uris = $bog_wire_cli_files( root, pack, mode )
+		const uris = $wire_cli_files( root, pack, mode )
 		let code = ''
 
 		if( own ) {
-			if( !$node.fs.existsSync( $node.path.join( root, emitter, '-', 'native' ) ) && $bog_wire_cli([ 'build', emitter ], root ) !== 0 ) return 1
+			if( !$node.fs.existsSync( $node.path.join( root, emitter, '-', 'native' ) ) && $wire_cli([ 'build', emitter ], root ) !== 0 ) return 1
 			code = native( root, `${ emitter }/-/native`, mode, pack, uris )
 			if( !code.startsWith( '#include "rt.h"' ) ) {
 				console.error( code )
 				return 1
 			}
 		} else {
-			const check = new $bog_wire_check( uris.map( uri => $bog_wire_parse( $node.fs.readFileSync( $node.path.join( root, uri ), 'utf8' ), uri ) ) )
+			const check = new $wire_check( uris.map( uri => $wire_parse( $node.fs.readFileSync( $node.path.join( root, uri ), 'utf8' ), uri ) ) )
 			if( check.errors.length ) {
 				for( const error of check.errors ) console.error( error.message )
 				return 1
 			}
-			code = new $bog_wire_emit( check ).program( mode, pack )
+			code = new $wire_emit( check ).program( mode, pack )
 		}
 
 		if( command === 'c' ) {
@@ -124,7 +124,7 @@ namespace $ {
 		const out = $node.path.join( root, pack, '-', 'wire', mode )
 		$node.fs.mkdirSync( out, { recursive: true } )
 		$node.fs.writeFileSync( $node.path.join( out, 'main.c' ), code )
-		for( const file of [ 'rt.c', 'rt.h', 'hamt.c', 'hamt.h' ] ) $node.fs.copyFileSync( $node.path.join( root, 'bog/wire/rt', file ), $node.path.join( out, file ) )
+		for( const file of [ 'rt.c', 'rt.h', 'hamt.c', 'hamt.h' ] ) $node.fs.copyFileSync( $node.path.join( root, 'wire/rt', file ), $node.path.join( out, file ) )
 
 		const binary = mode === 'test' ? $node.path.join( out, 'test' ) : $node.path.join( root, pack, '-', 'native' )
 		const cc = $node.child_process.spawnSync( 'zig', [ 'cc', ...( triple ? [ '-target', triple ] : [] ), '-std=c11', '-O2', '-o', binary, 'main.c', 'rt.c', 'hamt.c' ], { cwd: out, stdio: 'inherit' } )
@@ -136,8 +136,8 @@ namespace $ {
 		return 0
 	}
 
-	if( /bog[\\/]wire[\\/]cli[\\/]-[\\/]node\.js$/.test( $node.process.argv[1] ?? '' ) ) {
-		$node.process.exitCode = $bog_wire_cli( $node.process.argv.slice( 2 ) )
+	if( /(^|[\\/])wire[\\/]cli[\\/]-[\\/]node\.js$/.test( $node.process.argv[1] ?? '' ) ) {
+		$node.process.exitCode = $wire_cli( $node.process.argv.slice( 2 ) )
 	}
 
 }

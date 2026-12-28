@@ -1,6 +1,6 @@
 namespace $ {
 
-	const root = 'bog/wire/rt'
+	const root = 'wire/rt'
 
 	$mol_test({
 

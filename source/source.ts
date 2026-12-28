@@ -1,6 +1,6 @@
 namespace $ {
 
-	export class $bog_wire_source extends $bog_build2_source {
+	export class $wire_source extends $bog_build2_source {
 
 		static match( file: $bog_build2_file ) {
 			return /\.wire$/.test( file.name() )
@@ -24,6 +24,6 @@ namespace $ {
 
 	}
 
-	$bog_build2_root.plugin( $bog_wire_source )
+	$bog_build2_root.plugin( $wire_source )
 
 }

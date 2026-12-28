@@ -1,6 +1,6 @@
 namespace $ {
 
-	export class $bog_wire_bundle extends $bog_build2_bundle {
+	export class $wire_bundle extends $bog_build2_bundle {
 
 		@ $mol_mem_key
 		slice_artifacts( slice: $bog_build2_package_slice ) {
@@ -13,16 +13,16 @@ namespace $ {
 			const root = this.root().dir()
 			const modules = [ ... slice.files() ]
 				.filter( file => /\.wire$/.test( file.name() ) )
-				.map( file => $bog_wire_parse( file.text(), file.relate( root ) ) )
+				.map( file => $wire_parse( file.text(), file.relate( root ) ) )
 
 			if( !modules.length ) return null
 
-			const check = new $bog_wire_check( modules )
+			const check = new $wire_check( modules )
 			if( check.errors.length ) {
 				$mol_fail( new $mol_error_mix( `wire: ${ check.errors.length } errors`, {}, ... check.errors ) )
 			}
 
-			const code = new $bog_wire_emit( check ).program( mode, slice.pack().dir().relate( root ) )
+			const code = new $wire_emit( check ).program( mode, slice.pack().dir().relate( root ) )
 			return /\nint main\(/.test( code ) ? code : null
 		}
 
@@ -31,7 +31,7 @@ namespace $ {
 			if( !code ) return null
 
 			const out = slice.pack().output().resolve( `wire/${ mode }` )
-			const rt = this.root().dir().resolve( 'bog/wire/rt' )
+			const rt = this.root().pack( this.root().dir().resolve( 'wire/rt' ) ).dir()
 
 			out.resolve( 'main.c' ).text( code )
 			for( const name of [ 'rt.c', 'rt.h', 'hamt.c', 'hamt.h' ] ) out.resolve( name ).text( rt.resolve( name ).text() )
@@ -65,6 +65,6 @@ namespace $ {
 
 	}
 
-	$bog_build2_root.plugin( $bog_wire_bundle )
+	$bog_build2_root.plugin( $wire_bundle )
 
 }

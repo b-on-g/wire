@@ -1,10 +1,10 @@
 namespace $ {
 
-	type Type = $bog_wire_check_type
-	type Expr = $bog_wire_ast_expr
-	type Member = $bog_wire_ast_member
-	type Owner = Extract< $bog_wire_ast_decl, { kind: 'object' } >
-	type Shape = Extract< $bog_wire_ast_decl, { kind: 'record' } >
+	type Type = $wire_check_type
+	type Expr = $wire_ast_expr
+	type Member = $wire_ast_member
+	type Owner = Extract< $wire_ast_decl, { kind: 'object' } >
+	type Shape = Extract< $wire_ast_decl, { kind: 'record' } >
 	type Field = Extract< Expr, { kind: 'field' } >
 	type Call = Extract< Expr, { kind: 'call' } >
 
@@ -65,7 +65,7 @@ namespace $ {
 		}
 	}
 
-	export class $bog_wire_emit {
+	export class $wire_emit {
 
 		temps = 0
 
@@ -91,7 +91,7 @@ namespace $ {
 
 		binds = new Map< Member, number >()
 
-		constructor( readonly check: $bog_wire_check ) {}
+		constructor( readonly check: $wire_check ) {}
 
 		c( fqn: string ) {
 			return fqn.slice( 1 )
@@ -263,7 +263,7 @@ namespace $ {
 			].join( '\n' ) )
 		}
 
-		statement( statement: $bog_wire_ast_stmt, ctx: Ctx ) {
+		statement( statement: $wire_ast_stmt, ctx: Ctx ) {
 			if( statement.kind !== 'if' ) {
 				this.expr( statement, ctx )
 				return
@@ -627,7 +627,7 @@ namespace $ {
 				return out
 			}
 
-			const invoke = ref as Extract< $bog_wire_check_ref, { kind: 'invoke' } >
+			const invoke = ref as Extract< $wire_check_ref, { kind: 'invoke' } >
 			const { decl, member } = this.member( invoke.owner, invoke.member )
 			const owner = this.target( ctx, expr.callee )
 			const params = ( member as Exclude< Member, { kind: 'abstract' } > ).params.map( param => this.check.type( param.type ) )

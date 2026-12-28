@@ -1,7 +1,7 @@
-object $bog_wire_io_test {
+object $wire_io_test {
 
 	path() {
-		return "/tmp/bog_wire_io_test.txt"
+		return "/tmp/wire_io_test.txt"
 	}
 
 	size( name: text ) {
@@ -9,7 +9,7 @@ object $bog_wire_io_test {
 	}
 
 	action missing_file_is_none() {
-		assert( file( "/tmp/bog_wire_io_missing/none" ) == none )
+		assert( file( "/tmp/wire_io_missing/none" ) == none )
 	}
 
 	action write_then_read() {
@@ -25,13 +25,13 @@ object $bog_wire_io_test {
 	}
 
 	action write_to_missing_folder_fails() {
-		assert( !write( "/tmp/bog_wire_io_missing/none", "x" ) )
+		assert( !write( "/tmp/wire_io_missing/none", "x" ) )
 	}
 
 	action exec_returns_exit_code() {
 		assert( exec( "true", [] ) == 0 )
 		assert( exec( "false", [] ) == 1 )
-		assert( exec( "bog_wire_no_such_command", [] ) == 127 )
+		assert( exec( "wire_no_such_command", [] ) == 127 )
 	}
 
 	action exec_passes_args() {
@@ -42,11 +42,11 @@ object $bog_wire_io_test {
 	}
 
 	action dir_lists_sorted_names() {
-		assert( exec( "sh", [ "-c", "rm -rf /tmp/bog_wire_io_dir && mkdir -p /tmp/bog_wire_io_dir/sub && touch /tmp/bog_wire_io_dir/b.wire /tmp/bog_wire_io_dir/a.wire" ] ) == 0 )
-		assert( dir( "/tmp/bog_wire_io_dir" ) == [ "a.wire", "b.wire", "sub" ] )
-		assert( dir( "/tmp/bog_wire_io_dir/sub" ) == [] )
-		assert( dir( "/tmp/bog_wire_io_dir/a.wire" ) == none )
-		assert( dir( "/tmp/bog_wire_io_missing" ) == none )
+		assert( exec( "sh", [ "-c", "rm -rf /tmp/wire_io_dir && mkdir -p /tmp/wire_io_dir/sub && touch /tmp/wire_io_dir/b.wire /tmp/wire_io_dir/a.wire" ] ) == 0 )
+		assert( dir( "/tmp/wire_io_dir" ) == [ "a.wire", "b.wire", "sub" ] )
+		assert( dir( "/tmp/wire_io_dir/sub" ) == [] )
+		assert( dir( "/tmp/wire_io_dir/a.wire" ) == none )
+		assert( dir( "/tmp/wire_io_missing" ) == none )
 	}
 
 	action args_are_none_in_tests() {

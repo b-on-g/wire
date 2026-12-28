@@ -1,14 +1,98 @@
-type $bog_wire_cmd_walk {
+type $wire_cmd_walk {
 	queue: list text
 	known: dict text bool
 	at: int
 	uris: list text
+	lack: text
 }
 
-object $bog_wire_cmd_folder {
+object $wire_cmd_meta_dir {
+
+	path: text
+
+	folder() {
+		return path == "" ? "." : path
+	}
+
+	meta( name: text ) {
+		return name.size >= 10 && name.slice( name.size - 10, name.size ) == ".meta.tree"
+	}
+
+	content( name: text ) {
+		return ( file( "{folder}/{name}" ) ?? "" ).split( "\n" )
+	}
+
+	joined( acc: list text, more: list text ) {
+		return [ ... acc, ... more ]
+	}
+
+	lines() {
+		return ( dir( folder ) ?? [] ).filter( meta ).map( content ).fold( joined, [] )
+	}
+
+	declared( words: list text ) {
+		return words.size >= 4 && words.at( 0 ) == "pack" && words.at( 2 ) == "git" && words.at( 3 ).slice( 0, 1 ) == "\\"
+	}
+
+	entry( acc: dict text text, line: text ) {
+		return declared( line.split( " " ) ) ? acc.set( line.split( " " ).at( 1 ), line.split( " " ).at( 3 ).slice( 1, line.split( " " ).at( 3 ).size ) ) : acc
+	}
+
+	packs() {
+		return lines.fold( entry, [:] )
+	}
+
+}
+
+object $wire_cmd_meta {
+
+	root: text
+
+	rooted( path: text ) {
+		return path == "" ? root : root == "" ? path : "{root}/{path}"
+	}
+
+	place( path: text ) {
+		return $wire_cmd_meta_dir{
+			path <= rooted( path )
+		}
+	}
+
+	prefix( parts: list text, size: int ): text {
+		return size <= 0 ? "" : size == 1 ? parts.at( 0 ) : "{prefix( parts, size - 1 )}/{parts.at( size - 1 )}"
+	}
+
+	present( path: text ) {
+		return dir( path == "" && root == "" ? "." : rooted( path ) ) != none
+	}
+
+	gap( parts: list text, size: int ): int {
+		return size > parts.size ? 0 : present( prefix( parts, size ) ) ? gap( parts, size + 1 ) : size
+	}
+
+	fallback( path: text ) {
+		return path == "wire" ? "https://github.com/b-on-g/wire.git" : ""
+	}
+
+	url( path: text ) {
+		return place( prefix( path.split( "/" ), path.split( "/" ).size - 1 ) ).packs.get( path.split( "/" ).at( -1 ) ) ?? fallback( path )
+	}
+
+	missing( path: text ) {
+		return gap( path.split( "/" ), 1 ) == 0 ? "" : prefix( path.split( "/" ), gap( path.split( "/" ), 1 ) )
+	}
+
+	lack( path: text ) {
+		return missing( path ) != "" && url( missing( path ) ) != "" ? missing( path ) : ""
+	}
+
+}
+
+object $wire_cmd_folder {
 
 	path: text
 	mode: text
+	meta: $wire_cmd_meta
 
 	exists() {
 		return dir( path ) != none
@@ -35,27 +119,31 @@ object $bog_wire_cmd_folder {
 	}
 
 	lexer() {
-		return $bog_wire_self_lex()
+		return $wire_self_lex()
 	}
 
-	fqn( token: $bog_wire_self_lex_token ) {
+	fqn( token: $wire_self_lex_token ) {
 		return token.kind == "fqn"
 	}
 
-	prefix( parts: list text, size: int ): text {
-		return size <= 0 ? "" : size == 1 ? parts.at( 0 ) : "{prefix( parts, size - 1 )}/{parts.at( size - 1 )}"
+	name( token: $wire_self_lex_token ) {
+		return token.text.slice( 1, token.text.size ).split( "_" ).join( "/" )
 	}
 
 	resolve( path: text ): text {
-		return path == "" || dir( path ) != none ? path : resolve( prefix( path.split( "/" ), path.split( "/" ).size - 1 ) )
+		return path == "" || meta.present( path ) ? path : resolve( meta.prefix( path.split( "/" ), path.split( "/" ).size - 1 ) )
 	}
 
-	target( token: $bog_wire_self_lex_token ) {
-		return resolve( token.text.slice( 1, token.text.size ).split( "_" ).join( "/" ) )
+	target( name: text ) {
+		return resolve( name ) == "" ? "" : meta.rooted( resolve( name ) )
+	}
+
+	file_names( uri: text ) {
+		return lexer.final( file( uri ) ?? "" ).tokens.filter( fqn ).map( name )
 	}
 
 	file_targets( uri: text ) {
-		return lexer.final( file( uri ) ?? "" ).tokens.filter( fqn ).map( target )
+		return file_names( uri ).map( target )
 	}
 
 	joined( acc: list text, more: list text ) {
@@ -66,49 +154,68 @@ object $bog_wire_cmd_folder {
 		return files.map( file_targets ).fold( joined, [] )
 	}
 
+	absent( name: text ) {
+		return meta.lack( name ) != ""
+	}
+
+	lack() {
+		return meta.lack( files.map( file_names ).fold( joined, [] ).filter( absent ).get( 0 ) ?? "" )
+	}
+
 }
 
-object $bog_wire_cmd_files {
+object $wire_cmd_files {
 
 	pack: text
 	mode: text
+	meta: $wire_cmd_meta
 
 	folder( path: text ) {
-		return $bog_wire_cmd_folder{
+		return $wire_cmd_folder{
 			path <= path
 			mode <= mode
+			meta <= meta
 		}
 	}
 
-	enqueue( acc: $bog_wire_cmd_walk, path: text ) {
+	enqueue( acc: $wire_cmd_walk, path: text ) {
 		return path == "" || acc.known.get( path ) != none ? acc
-			: $bog_wire_cmd_walk{ queue: [ ... acc.queue, path ], known: acc.known.set( path, true ), at: acc.at, uris: acc.uris }
+			: $wire_cmd_walk{ queue: [ ... acc.queue, path ], known: acc.known.set( path, true ), at: acc.at, uris: acc.uris, lack: acc.lack }
 	}
 
-	visit( state: $bog_wire_cmd_walk, path: text ) {
-		return folder( path ).targets.fold( enqueue, $bog_wire_cmd_walk{ queue: state.queue, known: state.known, at: state.at + 1, uris: [ ... state.uris, ... folder( path ).files ] } )
+	visit( state: $wire_cmd_walk, path: text ) {
+		return folder( path ).targets.fold( enqueue, $wire_cmd_walk{ queue: state.queue, known: state.known, at: state.at + 1, uris: [ ... state.uris, ... folder( path ).files ], lack: state.lack != "" ? state.lack : folder( path ).lack } )
 	}
 
-	step( state: $bog_wire_cmd_walk ) {
+	step( state: $wire_cmd_walk ) {
 		return folder( state.queue.at( state.at ) ).exists ? visit( state, state.queue.at( state.at ) )
-			: $bog_wire_cmd_walk{ queue: state.queue, known: state.known, at: state.at + 1, uris: state.uris }
+			: $wire_cmd_walk{ queue: state.queue, known: state.known, at: state.at + 1, uris: state.uris, lack: state.lack }
 	}
 
-	walk( state: $bog_wire_cmd_walk ): list text {
-		return state.at >= state.queue.size ? state.uris : walk( step( state ) )
+	walk( state: $wire_cmd_walk ): $wire_cmd_walk {
+		return state.at >= state.queue.size ? state : walk( step( state ) )
+	}
+
+	done() {
+		return walk( $wire_cmd_walk{ queue: [ pack ], known: [ pack: true ], at: 0, uris: [], lack: "" } )
 	}
 
 	uris() {
-		return walk( $bog_wire_cmd_walk{ queue: [ pack ], known: [ pack: true ], at: 0, uris: [] } )
+		return done.uris
+	}
+
+	lack() {
+		return done.lack
 	}
 
 }
 
-object $bog_wire_cmd {
+object $wire_cmd {
 
 	command: text
 	pack: text
 	triple: text
+	root: text
 
 	known() {
 		return pack != "" && ( command == "build" || command == "test" || command == "c" )
@@ -118,17 +225,36 @@ object $bog_wire_cmd {
 		return command == "test" ? "test" : "native"
 	}
 
-	files() {
-		return $bog_wire_cmd_files{
-			pack <= pack
-			mode <= mode
+	meta() {
+		return $wire_cmd_meta{
+			root <= root
 		}
 	}
 
-	emitter() {
-		return $bog_wire_self_emit{
+	module() {
+		return meta.rooted( pack )
+	}
+
+	files() {
+		return $wire_cmd_files{
+			pack <= module
 			mode <= mode
-			pack <= pack
+			meta <= meta
+		}
+	}
+
+	clone() {
+		return meta.lack( pack ) != "" ? meta.lack( pack ) : meta.lack( "wire/rt" ) != "" ? meta.lack( "wire/rt" ) : files.lack
+	}
+
+	clone_args() {
+		return [ "clone", "--depth", "1", meta.url( clone ), meta.rooted( clone ) ]
+	}
+
+	emitter() {
+		return $wire_self_emit{
+			mode <= mode
+			pack <= module
 			paths <= files.uris
 		}
 	}
@@ -150,19 +276,19 @@ object $bog_wire_cmd {
 	}
 
 	missing() {
-		return mode == "test" ? "no tests in {pack}" : "no action main in {pack}/*.native.wire"
+		return mode == "test" ? "no tests in {module}" : "no action main in {module}/*.native.wire"
 	}
 
 	out() {
-		return "{pack}/-/wire/{mode}"
+		return "{module}/-/wire/{mode}"
 	}
 
 	binary() {
-		return mode == "test" ? "{out}/test" : "{pack}/-/native"
+		return mode == "test" ? "{out}/test" : "{module}/-/native"
 	}
 
 	runtime() {
-		return "bog/wire/rt"
+		return meta.rooted( "wire/rt" )
 	}
 
 	runtime_source( name: text ) {

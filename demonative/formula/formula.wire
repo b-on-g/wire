@@ -1,13 +1,13 @@
-type $bog_wire_demonative_formula_step {
+type $wire_demonative_formula_step {
 	num: float
 	err: text
 	end: int
 }
 
-object $bog_wire_demonative_formula {
+object $wire_demonative_formula {
 
 	source: text
-	sheet: $bog_wire_demonative_sheet
+	sheet: $wire_demonative_sheet
 
 	size() {
 		return source.size
@@ -34,16 +34,16 @@ object $bog_wire_demonative_formula {
 	}
 
 	fail( pos: int ) {
-		return $bog_wire_demonative_formula_step{ num: 0.0, err: "syntax", end: pos }
+		return $wire_demonative_formula_step{ num: 0.0, err: "syntax", end: pos }
 	}
 
 	result() {
 		return source.trim == ""
-			? $bog_wire_demonative_formula_step{ num: 0.0, err: "", end: 0 }
+			? $wire_demonative_formula_step{ num: 0.0, err: "", end: 0 }
 			: whole( expr( 0 ) )
 	}
 
-	whole( step: $bog_wire_demonative_formula_step ): $bog_wire_demonative_formula_step {
+	whole( step: $wire_demonative_formula_step ): $wire_demonative_formula_step {
 		return step.err != ""
 			? step
 			: skip( step.end ) == size ? step : fail( step.end )
@@ -53,7 +53,7 @@ object $bog_wire_demonative_formula {
 		return expr_tail( term( pos ) )
 	}
 
-	expr_tail( left: $bog_wire_demonative_formula_step ): $bog_wire_demonative_formula_step {
+	expr_tail( left: $wire_demonative_formula_step ): $wire_demonative_formula_step {
 		return left.err != ""
 			? left
 			: sign( left.end ) == "+" ? expr_tail( plus( left, term( skip( left.end ) + 1 ) ) )
@@ -65,7 +65,7 @@ object $bog_wire_demonative_formula {
 		return term_tail( factor( pos ) )
 	}
 
-	term_tail( left: $bog_wire_demonative_formula_step ): $bog_wire_demonative_formula_step {
+	term_tail( left: $wire_demonative_formula_step ): $wire_demonative_formula_step {
 		return left.err != ""
 			? left
 			: sign( left.end ) == "*" ? term_tail( times( left, factor( skip( left.end ) + 1 ) ) )
@@ -73,36 +73,36 @@ object $bog_wire_demonative_formula {
 			: left
 	}
 
-	plus( a: $bog_wire_demonative_formula_step, b: $bog_wire_demonative_formula_step ) {
+	plus( a: $wire_demonative_formula_step, b: $wire_demonative_formula_step ) {
 		return b.err != ""
 			? b
-			: $bog_wire_demonative_formula_step{ num: a.num + b.num, err: "", end: b.end }
+			: $wire_demonative_formula_step{ num: a.num + b.num, err: "", end: b.end }
 	}
 
-	minus( a: $bog_wire_demonative_formula_step, b: $bog_wire_demonative_formula_step ) {
+	minus( a: $wire_demonative_formula_step, b: $wire_demonative_formula_step ) {
 		return b.err != ""
 			? b
-			: $bog_wire_demonative_formula_step{ num: a.num - b.num, err: "", end: b.end }
+			: $wire_demonative_formula_step{ num: a.num - b.num, err: "", end: b.end }
 	}
 
-	times( a: $bog_wire_demonative_formula_step, b: $bog_wire_demonative_formula_step ) {
+	times( a: $wire_demonative_formula_step, b: $wire_demonative_formula_step ) {
 		return b.err != ""
 			? b
-			: $bog_wire_demonative_formula_step{ num: a.num * b.num, err: "", end: b.end }
+			: $wire_demonative_formula_step{ num: a.num * b.num, err: "", end: b.end }
 	}
 
-	divide( a: $bog_wire_demonative_formula_step, b: $bog_wire_demonative_formula_step ) {
+	divide( a: $wire_demonative_formula_step, b: $wire_demonative_formula_step ) {
 		return b.err != ""
 			? b
-			: b.num == 0.0 ? $bog_wire_demonative_formula_step{ num: 0.0, err: "div0", end: b.end }
-			: $bog_wire_demonative_formula_step{ num: a.num / b.num, err: "", end: b.end }
+			: b.num == 0.0 ? $wire_demonative_formula_step{ num: 0.0, err: "div0", end: b.end }
+			: $wire_demonative_formula_step{ num: a.num / b.num, err: "", end: b.end }
 	}
 
-	factor( at: int ): $bog_wire_demonative_formula_step {
+	factor( at: int ): $wire_demonative_formula_step {
 		return factor_at( skip( at ) )
 	}
 
-	factor_at( pos: int ): $bog_wire_demonative_formula_step {
+	factor_at( pos: int ): $wire_demonative_formula_step {
 		return char( pos ) == "-" ? negate( factor( pos + 1 ) )
 			: char( pos ) == "(" ? closing( expr( pos + 1 ) )
 			: digit( char( pos ) ) ? number( pos, digit_end( pos ) )
@@ -110,14 +110,14 @@ object $bog_wire_demonative_formula {
 			: fail( pos )
 	}
 
-	negate( step: $bog_wire_demonative_formula_step ) {
-		return $bog_wire_demonative_formula_step{ num: 0.0 - step.num, err: step.err, end: step.end }
+	negate( step: $wire_demonative_formula_step ) {
+		return $wire_demonative_formula_step{ num: 0.0 - step.num, err: step.err, end: step.end }
 	}
 
-	closing( step: $bog_wire_demonative_formula_step ) {
+	closing( step: $wire_demonative_formula_step ) {
 		return step.err != ""
 			? step
-			: sign( step.end ) == ")" ? $bog_wire_demonative_formula_step{ num: step.num, err: "", end: skip( step.end ) + 1 }
+			: sign( step.end ) == ")" ? $wire_demonative_formula_step{ num: step.num, err: "", end: skip( step.end ) + 1 }
 			: fail( step.end )
 	}
 
@@ -132,7 +132,7 @@ object $bog_wire_demonative_formula {
 	numbered( value: float?, end: int ) {
 		return value == none
 			? fail( end )
-			: $bog_wire_demonative_formula_step{ num: value ?? 0.0, err: "", end }
+			: $wire_demonative_formula_step{ num: value ?? 0.0, err: "", end }
 	}
 
 	name_end( pos: int ): int {
@@ -143,8 +143,8 @@ object $bog_wire_demonative_formula {
 		return looked( sheet.value( source.slice( from, to ) ), to )
 	}
 
-	looked( found: $bog_wire_demonative_sheet_result, end: int ) {
-		return $bog_wire_demonative_formula_step{ num: found.num, err: found.err, end }
+	looked( found: $wire_demonative_sheet_result, end: int ) {
+		return $wire_demonative_formula_step{ num: found.num, err: found.err, end }
 	}
 
 	starts( pos: int ) {

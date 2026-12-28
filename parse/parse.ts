@@ -47,7 +47,7 @@ namespace $ {
 		bare = false
 
 		constructor(
-			readonly tokens: $bog_wire_lex_token[],
+			readonly tokens: $wire_lex_token[],
 			readonly lines: string[],
 		) {}
 
@@ -76,7 +76,7 @@ namespace $ {
 			}
 		}
 
-		fail( token: $bog_wire_lex_token, reason: string ): never {
+		fail( token: $wire_lex_token, reason: string ): never {
 			return $mol_fail( new $mol_error_syntax( reason, this.lines[ token.span.row - 1 ] ?? '', token.span ) )
 		}
 
@@ -111,19 +111,19 @@ namespace $ {
 			return this.next()
 		}
 
-		module( uri: string ): $bog_wire_ast_module {
-			const decls = [] as $bog_wire_ast_decl[]
+		module( uri: string ): $wire_ast_module {
+			const decls = [] as $wire_ast_decl[]
 			while( this.peek().kind !== 'end' ) decls.push( this.decl() )
 			return { uri, decls }
 		}
 
-		decl(): $bog_wire_ast_decl {
+		decl(): $wire_ast_decl {
 			const start = this.peek()
 
 			if( this.is( 'type' ) ) {
 				this.next()
 				const name = this.fqn().text
-				const fields = [] as $bog_wire_ast_field[]
+				const fields = [] as $wire_ast_field[]
 				this.expect( '{' )
 				while( !this.is( '}' ) ) {
 					const field = this.name()
@@ -138,7 +138,7 @@ namespace $ {
 			if( this.is( 'object' ) ) {
 				this.next()
 				const name = this.fqn().text
-				const members = [] as $bog_wire_ast_member[]
+				const members = [] as $wire_ast_member[]
 				this.expect( '{' )
 				while( !this.is( '}' ) ) members.push( this.member() )
 				this.expect( '}' )
@@ -148,7 +148,7 @@ namespace $ {
 			return this.fail( start, 'Expected type or object' )
 		}
 
-		member(): $bog_wire_ast_member {
+		member(): $wire_ast_member {
 			const start = this.peek()
 
 			if( this.lead( 'action' ) ) {
@@ -183,14 +183,14 @@ namespace $ {
 		}
 
 		block() {
-			const body = [] as $bog_wire_ast_stmt[]
+			const body = [] as $wire_ast_stmt[]
 			this.expect( '{' )
 			while( !this.is( '}' ) ) body.push( this.statement() )
 			this.expect( '}' )
 			return body
 		}
 
-		statement(): $bog_wire_ast_stmt {
+		statement(): $wire_ast_stmt {
 			const start = this.peek()
 
 			if( this.is( 'if' ) ) {
@@ -214,7 +214,7 @@ namespace $ {
 		}
 
 		params() {
-			const params = [] as $bog_wire_ast_param[]
+			const params = [] as $wire_ast_param[]
 			this.expect( '(' )
 
 			while( !this.is( ')' ) ) {
@@ -236,9 +236,9 @@ namespace $ {
 			return params
 		}
 
-		type(): $bog_wire_ast_type {
+		type(): $wire_ast_type {
 			const token = this.peek()
-			let type: $bog_wire_ast_type
+			let type: $wire_ast_type
 
 			if( token.kind === 'fqn' ) {
 				this.next()
@@ -265,7 +265,7 @@ namespace $ {
 			return type
 		}
 
-		expr(): $bog_wire_ast_expr {
+		expr(): $wire_ast_expr {
 			const test = this.binary( 0 )
 			if( !this.is( '?' ) ) return test
 
@@ -275,7 +275,7 @@ namespace $ {
 			return { kind: 'cond', test, then, else: this.expr(), span: mark.span }
 		}
 
-		binary( level: number ): $bog_wire_ast_expr {
+		binary( level: number ): $wire_ast_expr {
 			if( level === levels.length ) return this.unary()
 
 			let left = this.binary( level + 1 )
@@ -288,7 +288,7 @@ namespace $ {
 			return left
 		}
 
-		unary(): $bog_wire_ast_expr {
+		unary(): $wire_ast_expr {
 			if( this.is( '-' ) || this.is( '!' ) ) {
 				const op = this.next()
 				return { kind: 'unary', op: op.text, value: this.unary(), span: op.span }
@@ -296,14 +296,14 @@ namespace $ {
 			return this.postfix()
 		}
 
-		postfix(): $bog_wire_ast_expr {
+		postfix(): $wire_ast_expr {
 			let value = this.primary()
 
 			while( true ) {
 
 				if( this.is( '(' ) ) {
 					const mark = this.next()
-					const args = [] as $bog_wire_ast_expr[]
+					const args = [] as $wire_ast_expr[]
 					while( !this.is( ')' ) ) {
 						args.push( this.nest( false, () => this.expr() ) )
 						if( !this.is( ')' ) ) this.expect( ',' )
@@ -326,7 +326,7 @@ namespace $ {
 			}
 		}
 
-		primary(): $bog_wire_ast_expr {
+		primary(): $wire_ast_expr {
 			const token = this.peek()
 
 			if( token.kind === 'number' ) {
@@ -380,7 +380,7 @@ namespace $ {
 			return this.fail( token, 'Expected expression' )
 		}
 
-		items( token: $bog_wire_lex_token ): $bog_wire_ast_expr {
+		items( token: $wire_lex_token ): $wire_ast_expr {
 			this.next()
 
 			if( this.is( ':' ) ) {
@@ -389,8 +389,8 @@ namespace $ {
 				return { kind: 'dict', entries: [], span: token.span }
 			}
 
-			const items = [] as $bog_wire_ast_expr[]
-			const entries = [] as { key: $bog_wire_ast_expr, value: $bog_wire_ast_expr }[]
+			const items = [] as $wire_ast_expr[]
+			const entries = [] as { key: $wire_ast_expr, value: $wire_ast_expr }[]
 			while( !this.is( ']' ) ) {
 				if( this.is( '...' ) ) {
 					const mark = this.next()
@@ -419,7 +419,7 @@ namespace $ {
 		}
 
 		entries() {
-			const entries = [] as $bog_wire_ast_entry[]
+			const entries = [] as $wire_ast_entry[]
 			this.expect( '{' )
 
 			while( !this.is( '}' ) ) {
@@ -442,9 +442,9 @@ namespace $ {
 			return entries
 		}
 
-		text( token: $bog_wire_lex_token ) {
+		text( token: $wire_lex_token ) {
 			const raw = token.text
-			const parts = [] as ( string | $bog_wire_ast_expr )[]
+			const parts = [] as ( string | $wire_ast_expr )[]
 			const at = ( index: number, length = 1 ) => ({ ...token, span: token.span.span( token.span.row, token.span.col + 1 + index, length ) })
 
 			let chunk = ''
@@ -469,7 +469,7 @@ namespace $ {
 
 					const inner = raw.slice( index + 1, end )
 					const origin = token.span.span( token.span.row, token.span.col + 2 + index, inner.length )
-					const sub = new Parser( $bog_wire_lex( inner, origin ), this.lines )
+					const sub = new Parser( $wire_lex( inner, origin ), this.lines )
 					parts.push( sub.expr() )
 					if( sub.peek().kind !== 'end' ) sub.fail( sub.peek(), 'Expected }' )
 
@@ -489,9 +489,9 @@ namespace $ {
 
 	}
 
-	export function $bog_wire_parse( source: string, uri = '?' ) {
+	export function $wire_parse( source: string, uri = '?' ) {
 		const origin = $mol_span.begin( uri, source )
-		const parser = new Parser( $bog_wire_lex( source, origin ), source.split( '\n' ) )
+		const parser = new Parser( $wire_lex( source, origin ), source.split( '\n' ) )
 		return parser.module( uri )
 	}
 

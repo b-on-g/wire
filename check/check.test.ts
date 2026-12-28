@@ -1,7 +1,7 @@
 namespace $ {
 
 	function errors( name: string ) {
-		const check = new $bog_wire_check([ $bog_wire_parse( $bog_wire_check_cases[ name ].join( '\n' ) ) ])
+		const check = new $wire_check([ $wire_parse( $wire_check_cases[ name ].join( '\n' ) ) ])
 		return check.errors.map( error => `${ error.reason } @${ error.span.row }` )
 	}
 
@@ -31,7 +31,7 @@ namespace $ {
 			$mol_assert_equal( errors( 'abstract property must be bound' ), [
 				'Property sku is not bound @7',
 				'Expected text, got int @8',
-				'$bog_wire_check_item has no property label to bind @9',
+				'$wire_check_item has no property label to bind @9',
 			] )
 		},
 
@@ -42,21 +42,21 @@ namespace $ {
 		},
 
 		'keyed method reading only params is pure'() {
-			const module = $bog_wire_parse( [
-				'type $bog_wire_check_pair {',
+			const module = $wire_parse( [
+				'type $wire_check_pair {',
 				'	id: text',
 				'	qty: int',
 				'}',
-				'object $bog_wire_check_x {',
+				'object $wire_check_x {',
 				'	solid base( next?: int ) { return next ?? 1 }',
-				'	id_of( pair: $bog_wire_check_pair ) { return pair.id }',
+				'	id_of( pair: $wire_check_pair ) { return pair.id }',
 				'	twice( n: int ) { return n * 2 }',
 				'	shifted( n: int ) { return n + base }',
-				'	wrapped( n: int ) { return $bog_wire_check_pair{ id: "x", qty: n } }',
+				'	wrapped( n: int ) { return $wire_check_pair{ id: "x", qty: n } }',
 				'	total() { return base * 2 }',
 				'}',
 			].join( '\n' ) )
-			const check = new $bog_wire_check([ module ])
+			const check = new $wire_check([ module ])
 			$mol_assert_equal( check.errors.length, 0 )
 
 			const owner = module.decls.find( decl => decl.kind === 'object' )!
@@ -74,8 +74,8 @@ namespace $ {
 		'unknown names'() {
 			$mol_assert_equal( errors( 'unknown names' ), [
 				'Unknown missing @2',
-				'Unknown $bog_wire_check_y @3',
-				'Unknown $bog_wire_check_z @4',
+				'Unknown $wire_check_y @3',
+				'Unknown $wire_check_z @4',
 			] )
 		},
 
@@ -92,7 +92,7 @@ namespace $ {
 
 		'maybe needs ?. and ??'() {
 			$mol_assert_equal( errors( 'maybe needs ?. and ??' ), [
-				'$bog_wire_check_item? may be none, use ?. @7',
+				'$wire_check_item? may be none, use ?. @7',
 				'text is never none, use . @9',
 			] )
 		},
@@ -148,23 +148,23 @@ namespace $ {
 		'records need all fields'() {
 			$mol_assert_equal( errors( 'records need all fields' ), [
 				'Field qty is not set @8',
-				'Record $bog_wire_check_item takes fields, not binds @9',
+				'Record $wire_check_item takes fields, not binds @9',
 			] )
 		},
 
 		'fail never returns and failed catches into text?'() {
 			$mol_assert_equal( errors( 'fail never returns and failed catches into text?' ), [
 				'Expected text, got int @16',
-				'Expected value, got $bog_wire_check_x.step @17',
+				'Expected value, got $wire_check_x.step @17',
 				'Statement must write state, call action or assert @20',
 			] )
 		},
 
 		'record may contain itself only through list, dict or maybe'() {
 			$mol_assert_equal( errors( 'record may contain itself only through list, dict or maybe' ), [
-				'$bog_wire_check_loop contains itself, put it in list, dict or ? @6',
-				'$bog_wire_check_a contains itself, put it in list, dict or ? @7',
-				'$bog_wire_check_b contains itself, put it in list, dict or ? @8',
+				'$wire_check_loop contains itself, put it in list, dict or ? @6',
+				'$wire_check_a contains itself, put it in list, dict or ? @7',
+				'$wire_check_b contains itself, put it in list, dict or ? @8',
 			] )
 		},
 
@@ -239,7 +239,7 @@ namespace $ {
 
 		'duplicates'() {
 			$mol_assert_equal( errors( 'duplicates' ), [
-				'$bog_wire_check_x is already declared @5',
+				'$wire_check_x is already declared @5',
 				'a is already declared @3',
 			] )
 		},

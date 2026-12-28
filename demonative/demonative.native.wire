@@ -1,7 +1,7 @@
-object $bog_wire_demonative_repl {
+object $wire_demonative_repl {
 
 	solid app() {
-		return $bog_wire_demonative()
+		return $wire_demonative()
 	}
 
 	solid seen( next?: int ) {

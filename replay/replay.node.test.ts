@@ -1,6 +1,6 @@
 namespace $ {
 
-	const root = 'bog/wire/replay'
+	const root = 'wire/replay'
 
 	function run( mode: string, mark: string ) {
 		const script = [
@@ -27,22 +27,22 @@ namespace $ {
 	$mol_test({
 
 		'restart keeps effects when branch changes between attempts'() {
-			$mol_assert_equal( $bog_wire_cli([ 'build', root ]), 0 )
+			$mol_assert_equal( $wire_cli([ 'build', root ]), 0 )
 			$mol_assert_equal( run( 'lost', 'before' ), { status: 0, stdout: 'before\nline\n' } )
 		},
 
 		'restart runs effect of branch that was none on first attempt'() {
-			$mol_assert_equal( $bog_wire_cli([ 'build', root ]), 0 )
+			$mol_assert_equal( $wire_cli([ 'build', root ]), 0 )
 			$mol_assert_equal( run( 'found', 'mid' ), { status: 0, stdout: 'mid\nafter\nline\n' } )
 		},
 
 		'restart skips each repeat of the same place once'() {
-			$mol_assert_equal( $bog_wire_cli([ 'build', root ]), 0 )
+			$mol_assert_equal( $wire_cli([ 'build', root ]), 0 )
 			$mol_assert_equal( run( 'repeat', 'two' ), { status: 0, stdout: 'one\ntwo\nline\n' } )
 		},
 
 		'restart counts repeats inside own action call when branch drops a call'() {
-			$mol_assert_equal( $bog_wire_cli([ 'build', root ]), 0 )
+			$mol_assert_equal( $wire_cli([ 'build', root ]), 0 )
 			$mol_assert_equal( run( 'nested', 'two' ), { status: 0, stdout: 'one\ntwo\nline\n' } )
 		},
 

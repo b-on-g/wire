@@ -1,7 +1,7 @@
-object $bog_wire_serve {
+object $wire_serve {
 
 	solid salt() {
-		return $bog_wire_salt()
+		return $wire_salt()
 	}
 
 	solid seen( next?: int ) {

@@ -1,20 +1,20 @@
-type $bog_wire_demonative_sheet_cell {
+type $wire_demonative_sheet_cell {
 	name: text
 	source: text
 }
 
-type $bog_wire_demonative_sheet_result {
+type $wire_demonative_sheet_result {
 	num: float
 	err: text
 }
 
-object $bog_wire_demonative_sheet {
+object $wire_demonative_sheet {
 
-	solid cells( next?: list $bog_wire_demonative_sheet_cell ) {
+	solid cells( next?: list $wire_demonative_sheet_cell ) {
 		return next ?? []
 	}
 
-	cell_name( cell: $bog_wire_demonative_sheet_cell ) {
+	cell_name( cell: $wire_demonative_sheet_cell ) {
 		return cell.name
 	}
 
@@ -31,7 +31,7 @@ object $bog_wire_demonative_sheet {
 	}
 
 	formula( name: text ) {
-		return $bog_wire_demonative_formula {
+		return $wire_demonative_formula {
 			source <= source( name )
 			sheet <= self
 		}
@@ -42,7 +42,7 @@ object $bog_wire_demonative_sheet {
 	}
 
 	search( target: text, depth: int ) {
-		return $bog_wire_demonative_sheet_search {
+		return $wire_demonative_sheet_search {
 			target <= target
 			depth <= depth
 			sheet <= self
@@ -53,14 +53,14 @@ object $bog_wire_demonative_sheet {
 		return search( name, names.size ).any( name )
 	}
 
-	value( name: text ): $bog_wire_demonative_sheet_result {
+	value( name: text ): $wire_demonative_sheet_result {
 		return cyclic( name )
-			? $bog_wire_demonative_sheet_result{ num: 0.0, err: "cycle" }
+			? $wire_demonative_sheet_result{ num: 0.0, err: "cycle" }
 			: computed( formula( name ).result )
 	}
 
-	computed( step: $bog_wire_demonative_formula_step ) {
-		return $bog_wire_demonative_sheet_result{ num: step.num, err: step.err }
+	computed( step: $wire_demonative_formula_step ) {
+		return $wire_demonative_sheet_result{ num: step.num, err: step.err }
 	}
 
 	row( name: text ) {
@@ -76,17 +76,17 @@ object $bog_wire_demonative_sheet {
 	action set( name: text, formula_text: text ) {
 		cells( formula_text == ""
 			? cells.drop( cell_name, name )
-			: cells.upsert( cell_name, name, $bog_wire_demonative_sheet_cell{ name, source: formula_text } )
+			: cells.upsert( cell_name, name, $wire_demonative_sheet_cell{ name, source: formula_text } )
 		)
 	}
 
 }
 
-object $bog_wire_demonative_sheet_search {
+object $wire_demonative_sheet_search {
 
 	target: text
 	depth: int
-	sheet: $bog_wire_demonative_sheet
+	sheet: $wire_demonative_sheet
 
 	yes( flag: bool ) {
 		return flag

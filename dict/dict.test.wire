@@ -1,4 +1,4 @@
-object $bog_wire_dict_test {
+object $wire_dict_test {
 
 	ages() {
 		return [ "bob": 30, "alice": 25, "carol": 41 ]

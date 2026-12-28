@@ -1,6 +1,6 @@
 namespace $ {
 
-	export type $bog_wire_lex_token = {
+	export type $wire_lex_token = {
 		kind: 'name' | 'fqn' | 'number' | 'text' | 'punct' | 'end'
 		text: string
 		span: $mol_span
@@ -11,8 +11,8 @@ namespace $ {
 		'{', '}', '(', ')', '[', ']', ',', '.', '?', ':', '=', '<', '>', '+', '-', '*', '/', '%', '!',
 	]
 
-	export function $bog_wire_lex( source: string, origin = $mol_span.begin( '?', source ) ) {
-		const tokens = [] as $bog_wire_lex_token[]
+	export function $wire_lex( source: string, origin = $mol_span.begin( '?', source ) ) {
+		const tokens = [] as $wire_lex_token[]
 		const lines = origin.source.split( '\n' )
 
 		let pos = 0
@@ -23,7 +23,7 @@ namespace $ {
 			return $mol_fail( new $mol_error_syntax( reason, lines[ row - 1 ] ?? '', origin.span( row, col, length ) ) )
 		}
 
-		const push = ( kind: $bog_wire_lex_token[ 'kind' ], length: number, text = source.slice( pos, pos + length ) ) => {
+		const push = ( kind: $wire_lex_token[ 'kind' ], length: number, text = source.slice( pos, pos + length ) ) => {
 			tokens.push({ kind, text, span: origin.span( row, col, length ) })
 			pos += length
 			col += length

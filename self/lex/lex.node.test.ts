@@ -1,10 +1,10 @@
 namespace $ {
 
-	const root = 'bog/wire/self/lex'
+	const root = 'wire/self/lex'
 
 	function expected( source: string ) {
 		try {
-			return $bog_wire_lex( source ).map( token => `${ token.kind } ${ token.span.row } ${ token.span.col } ${ token.span.length } ${ token.text }` )
+			return $wire_lex( source ).map( token => `${ token.kind } ${ token.span.row } ${ token.span.col } ${ token.span.length } ${ token.text }` )
 		} catch( error: any ) {
 			return [ `error ${ error.span.row }:${ error.span.col } ${ error.reason }` ]
 		}
@@ -33,11 +33,11 @@ namespace $ {
 	$mol_test({
 
 		'native lexer is built'() {
-			$mol_assert_equal( $bog_wire_cli([ 'build', root ]), 0 )
+			$mol_assert_equal( $wire_cli([ 'build', root ]), 0 )
 		},
 
 		'tokens of shop sources match ts lexer'() {
-			const files = sources( 'bog/wire/shop' )
+			const files = sources( 'wire/shop' )
 			$mol_assert_equal( files.length > 3, true )
 			for( const file of files ) {
 				$mol_assert_equal( actual( file ), expected( $node.fs.readFileSync( file, 'utf8' ) ) )

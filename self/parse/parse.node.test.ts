@@ -1,10 +1,10 @@
 namespace $ {
 
-	const root = 'bog/wire/self/parse'
+	const root = 'wire/self/parse'
 
 	function expected( source: string ) {
 		try {
-			return $bog_wire_ast_dump( $bog_wire_parse( source ) )
+			return $wire_ast_dump( $wire_parse( source ) )
 		} catch( error: any ) {
 			return `error ${ error.span.row }:${ error.span.col } ${ error.reason }`
 		}
@@ -31,17 +31,17 @@ namespace $ {
 	}
 
 	function wrap( body: string ) {
-		return `object $bog_wire_self_parse_t {\n\t${ body }\n}`
+		return `object $wire_self_parse_t {\n\t${ body }\n}`
 	}
 
 	$mol_test({
 
 		'native parser is built'() {
-			$mol_assert_equal( $bog_wire_cli([ 'build', root ]), 0 )
+			$mol_assert_equal( $wire_cli([ 'build', root ]), 0 )
 		},
 
 		'trees of all wire sources match ts parser'() {
-			const files = sources( 'bog/wire' )
+			const files = sources( 'wire' )
 			$mol_assert_equal( files.length > 20, true )
 			for( const file of files ) {
 				$mol_assert_equal( actual( file ), expected( $node.fs.readFileSync( file, 'utf8' ) ) )

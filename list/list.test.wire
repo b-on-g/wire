@@ -1,4 +1,4 @@
-object $bog_wire_list_test {
+object $wire_list_test {
 
 	names() {
 		return [ "a", "b", "c" ]

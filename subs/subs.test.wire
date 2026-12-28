@@ -1,4 +1,4 @@
-object $bog_wire_subs_test {
+object $wire_subs_test {
 
 	solid base( next?: int ) {
 		return next ?? 1

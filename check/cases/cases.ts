@@ -1,9 +1,9 @@
 namespace $ {
 
-	export const $bog_wire_check_cases: Record< string, string[] > = {
+	export const $wire_check_cases: Record< string, string[] > = {
 
 		'clean program has no errors': [
-			'object $bog_wire_check_x {',
+			'object $wire_check_x {',
 			'	solid items( next?: list int ) { return next ?? [] }',
 			'	action reset() {',
 			'		items( [] )',
@@ -21,7 +21,7 @@ namespace $ {
 		],
 
 		'memo can not write state': [
-			'object $bog_wire_check_x {',
+			'object $wire_check_x {',
 			'	solid items( next?: list int ) { return next ?? [] }',
 			'	action reset() {',
 			'		items( [] )',
@@ -31,7 +31,7 @@ namespace $ {
 		],
 
 		'memo can not call action': [
-			'object $bog_wire_check_x {',
+			'object $wire_check_x {',
 			'	solid items( next?: list int ) { return next ?? [] }',
 			'	action reset() {',
 			'		items( [] )',
@@ -41,7 +41,7 @@ namespace $ {
 		],
 
 		'memo can not assert': [
-			'object $bog_wire_check_x {',
+			'object $wire_check_x {',
 			'	solid items( next?: list int ) { return next ?? [] }',
 			'	action reset() {',
 			'		items( [] )',
@@ -51,7 +51,7 @@ namespace $ {
 		],
 
 		'action statement must have effect': [
-			'object $bog_wire_check_x {',
+			'object $wire_check_x {',
 			'	solid items( next?: list int ) { return next ?? [] }',
 			'	action reset() {',
 			'		items( [] )',
@@ -63,58 +63,58 @@ namespace $ {
 		],
 
 		'abstract property must be bound': [
-			'object $bog_wire_check_item {',
+			'object $wire_check_item {',
 			'	sku: text',
 			'	label() { return "#{sku}" }',
 			'}',
-			'object $bog_wire_check_x {',
-			'	ok() { return $bog_wire_check_item{ sku <= "tea" } }',
-			'	none_bound() { return $bog_wire_check_item() }',
-			'	wrong() { return $bog_wire_check_item{ sku <= 1 } }',
-			'	extra() { return $bog_wire_check_item{ sku <= "a", label <= "b" } }',
+			'object $wire_check_x {',
+			'	ok() { return $wire_check_item{ sku <= "tea" } }',
+			'	none_bound() { return $wire_check_item() }',
+			'	wrong() { return $wire_check_item{ sku <= 1 } }',
+			'	extra() { return $wire_check_item{ sku <= "a", label <= "b" } }',
 			'}',
 		],
 
 		'abstract property takes same name from owner': [
-			'object $bog_wire_check_item {',
+			'object $wire_check_item {',
 			'	sku: text',
 			'	label() { return "#{sku}" }',
 			'}',
-			'object $bog_wire_check_x {',
+			'object $wire_check_x {',
 			'	sku() { return "tea" }',
-			'	own() { return $bog_wire_check_item() }',
+			'	own() { return $wire_check_item() }',
 			'}',
-			'object $bog_wire_check_y {',
-			'	keyed( sku: text ) { return $bog_wire_check_item() }',
+			'object $wire_check_y {',
+			'	keyed( sku: text ) { return $wire_check_item() }',
 			'}',
-			'object $bog_wire_check_z {',
+			'object $wire_check_z {',
 			'	sku() { return 1 }',
-			'	wrong() { return $bog_wire_check_item() }',
+			'	wrong() { return $wire_check_item() }',
 			'}',
 		],
 
 		'same name in param and method needs explicit bind': [
-			'object $bog_wire_check_item {',
+			'object $wire_check_item {',
 			'	sku: text',
 			'	label() { return "#{sku}" }',
 			'}',
-			'object $bog_wire_check_x {',
+			'object $wire_check_x {',
 			'	sku() { return "tea" }',
-			'	both( sku: text ) { return $bog_wire_check_item() }',
-			'	explicit( sku: text ) { return $bog_wire_check_item{ sku <= sku } }',
+			'	both( sku: text ) { return $wire_check_item() }',
+			'	explicit( sku: text ) { return $wire_check_item{ sku <= sku } }',
 			'}',
 		],
 
 		'unknown names': [
-			'object $bog_wire_check_x {',
+			'object $wire_check_x {',
 			'	a() { return missing + 1 }',
-			'	b() { return $bog_wire_check_y() }',
-			'	c: $bog_wire_check_z',
+			'	b() { return $wire_check_y() }',
+			'	c: $wire_check_z',
 			'}',
 		],
 
 		'operand types': [
-			'object $bog_wire_check_x {',
+			'object $wire_check_x {',
 			'	a() { return 1 + "x" }',
 			'	b() { return 1 ?? 2 }',
 			'	c() { return 1.5 * 2 }',
@@ -125,12 +125,12 @@ namespace $ {
 		],
 
 		'maybe needs ?. and ??': [
-			'object $bog_wire_check_item {',
+			'object $wire_check_item {',
 			'	sku: text',
 			'	label() { return "#{sku}" }',
 			'}',
-			'object $bog_wire_check_x {',
-			'	solid found( next?: $bog_wire_check_item ) { return next }',
+			'object $wire_check_x {',
+			'	solid found( next?: $wire_check_item ) { return next }',
 			'	bad() { return found.sku }',
 			'	good(): text { return found?.sku ?? "" }',
 			'	never() { return good?.size }',
@@ -138,27 +138,27 @@ namespace $ {
 		],
 
 		'recursive inference needs declared type': [
-			'object $bog_wire_check_x {',
+			'object $wire_check_x {',
 			'	a() { return b + 1 }',
 			'	b() { return a }',
 			'}',
 		],
 
 		'recursive inference needs declared type 1': [
-			'object $bog_wire_check_x {',
+			'object $wire_check_x {',
 			'	a(): int { return b + 1 }',
 			'	b() { return a }',
 			'}',
 		],
 
 		'declared type is checked': [
-			'object $bog_wire_check_x {',
+			'object $wire_check_x {',
 			'	a(): text { return 1 }',
 			'}',
 		],
 
 		'list operations take methods': [
-			'object $bog_wire_check_x {',
+			'object $wire_check_x {',
 			'	solid items( next?: list int ) { return next ?? [] }',
 			'	action reset() {',
 			'		items( [] )',
@@ -176,7 +176,7 @@ namespace $ {
 		],
 
 		'filter, any and all take method returning bool': [
-			'object $bog_wire_check_x {',
+			'object $wire_check_x {',
 			'	items: list int',
 			'	odd( n: int ) { return n % 2 == 1 }',
 			'	twice( n: int ) { return n * 2 }',
@@ -191,7 +191,7 @@ namespace $ {
 		],
 
 		'list get gives maybe and at gives item': [
-			'object $bog_wire_check_x {',
+			'object $wire_check_x {',
 			'	items: list int',
 			'	ok() { return items.get( 0 ) ?? 1 }',
 			'	bad_index() { return items.get( "a" ) }',
@@ -203,14 +203,14 @@ namespace $ {
 		],
 
 		'method call through ?.': [
-			'object $bog_wire_check_y {',
+			'object $wire_check_y {',
 			'	action run() {',
 			'	}',
 			'	size() { return 1 }',
 			'}',
-			'object $bog_wire_check_x {',
+			'object $wire_check_x {',
 			'	items: list int',
-			'	other(): $bog_wire_check_y? { return none }',
+			'	other(): $wire_check_y? { return none }',
 			'	maybe_items() { return items.size > 0 ? items : none }',
 			'	ok() { return maybe_items?.get( 0 ) }',
 			'	ok_object() { return other?.size() }',
@@ -225,20 +225,20 @@ namespace $ {
 		],
 
 		'records need all fields': [
-			'type $bog_wire_check_item {',
+			'type $wire_check_item {',
 			'	sku: text',
 			'	qty: int',
 			'}',
-			'object $bog_wire_check_x {',
+			'object $wire_check_x {',
 			'	sku() { return "tea" }',
-			'	a() { return $bog_wire_check_item{ sku, qty: 1 } }',
-			'	b() { return $bog_wire_check_item{ sku } }',
-			'	c() { return $bog_wire_check_item{ sku, qty <= 1 } }',
+			'	a() { return $wire_check_item{ sku, qty: 1 } }',
+			'	b() { return $wire_check_item{ sku } }',
+			'	c() { return $wire_check_item{ sku, qty <= 1 } }',
 			'}',
 		],
 
 		'fail never returns and failed catches into text?': [
-			'object $bog_wire_check_x {',
+			'object $wire_check_x {',
 			'	solid n( next?: int ) { return next ?? 0 }',
 			'	checked() { return n > 0 ? n : fail( "bad {n}" ) }',
 			'	sum() { return checked + 1 }',
@@ -263,18 +263,18 @@ namespace $ {
 		],
 
 		'record may contain itself only through list, dict or maybe': [
-			'type $bog_wire_check_node {',
-			'	kids: list $bog_wire_check_node',
-			'	next: $bog_wire_check_node?',
-			'	named: dict text $bog_wire_check_node',
+			'type $wire_check_node {',
+			'	kids: list $wire_check_node',
+			'	next: $wire_check_node?',
+			'	named: dict text $wire_check_node',
 			'}',
-			'type $bog_wire_check_loop { self: $bog_wire_check_loop }',
-			'type $bog_wire_check_a { b: $bog_wire_check_b }',
-			'type $bog_wire_check_b { a: $bog_wire_check_a, kids: list $bog_wire_check_b }',
+			'type $wire_check_loop { self: $wire_check_loop }',
+			'type $wire_check_a { b: $wire_check_b }',
+			'type $wire_check_b { a: $wire_check_a, kids: list $wire_check_b }',
 		],
 
 		'keyed call arity': [
-			'object $bog_wire_check_x {',
+			'object $wire_check_x {',
 			'	solid items( next?: list int ) { return next ?? [] }',
 			'	action reset() {',
 			'		items( [] )',
@@ -286,7 +286,7 @@ namespace $ {
 		],
 
 		'print, after and join': [
-			'object $bog_wire_check_x {',
+			'object $wire_check_x {',
 			'	solid items( next?: list int ) { return next ?? [] }',
 			'	action reset() {',
 			'		items( [] )',
@@ -310,7 +310,7 @@ namespace $ {
 		],
 
 		'stdin and branches in actions': [
-			'object $bog_wire_check_x {',
+			'object $wire_check_x {',
 			'	solid items( next?: list int ) { return next ?? [] }',
 			'	action reset() {',
 			'		items( [] )',
@@ -348,7 +348,7 @@ namespace $ {
 		],
 
 		'file reads in memo, write and exec only in action': [
-			'object $bog_wire_check_x {',
+			'object $wire_check_x {',
 			'	body() { return file( "a" ) ?? "" }',
 			'	bad_write() { return write( "a", "b" ) }',
 			'	bad_exec() { return exec( "a", [] ) }',
@@ -362,7 +362,7 @@ namespace $ {
 		],
 
 		'fold takes pure method with accumulator and item': [
-			'object $bog_wire_check_x {',
+			'object $wire_check_x {',
 			'	items: list int',
 			'	solid state( next?: int ) { return next ?? 0 }',
 			'	add( acc: int, item: int ) { return acc + item }',
@@ -381,7 +381,7 @@ namespace $ {
 		],
 
 		'dict keys, values and operations': [
-			'object $bog_wire_check_x {',
+			'object $wire_check_x {',
 			'	ages: dict text int',
 			'	ok() { return ages.set( "a", 1 ).get( "a" ) ?? ages.size }',
 			'	names(): list text { return ages.keys }',
@@ -399,7 +399,7 @@ namespace $ {
 		],
 
 		'pure method may call pure methods of its owner': [
-			'object $bog_wire_check_x {',
+			'object $wire_check_x {',
 			'	items: list int',
 			'	solid state( next?: int ) { return next ?? 0 }',
 			'	twice( value: int ) { return value * 2 }',
@@ -417,11 +417,11 @@ namespace $ {
 		],
 
 		'duplicates': [
-			'object $bog_wire_check_x {',
+			'object $wire_check_x {',
 			'	a() { return 1 }',
 			'	a() { return 2 }',
 			'}',
-			'object $bog_wire_check_x {}',
+			'object $wire_check_x {}',
 		],
 
 	}

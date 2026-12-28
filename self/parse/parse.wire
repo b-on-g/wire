@@ -1,28 +1,28 @@
-type $bog_wire_self_parse_node {
+type $wire_self_parse_node {
 	kind: text
 	value: text
-	kids: list $bog_wire_self_parse_node
+	kids: list $wire_self_parse_node
 	row: int
 	col: int
 }
 
-type $bog_wire_self_parse_tree {
-	node: $bog_wire_self_parse_node
+type $wire_self_parse_tree {
+	node: $wire_self_parse_node
 	end: int
 }
 
-type $bog_wire_self_parse_trees {
-	nodes: list $bog_wire_self_parse_node
+type $wire_self_parse_trees {
+	nodes: list $wire_self_parse_node
 	end: int
 }
 
-type $bog_wire_self_parse_step {
+type $wire_self_parse_step {
 	dump: text
 	end: int
 }
 
-type $bog_wire_self_parse_params {
-	nodes: list $bog_wire_self_parse_node
+type $wire_self_parse_params {
+	nodes: list $wire_self_parse_node
 	end: int
 	row: int
 	col: int
@@ -30,14 +30,14 @@ type $bog_wire_self_parse_params {
 	last: bool
 }
 
-object $bog_wire_self_parse {
+object $wire_self_parse {
 
 	source: text
 	row0: int
 	col0: int
 
 	lexer() {
-		return $bog_wire_self_lex()
+		return $wire_self_lex()
 	}
 
 	lexed() {
@@ -45,7 +45,7 @@ object $bog_wire_self_parse {
 	}
 
 	sub( inner: text, row: int, col: int ) {
-		return $bog_wire_self_parse{
+		return $wire_self_parse{
 			source <= inner
 			row0 <= row
 			col0 <= col
@@ -72,8 +72,8 @@ object $bog_wire_self_parse {
 		return [ "cond": true, "binary": true, "unary": true, "call": true, "field": true, "make": true, "text": true ]
 	}
 
-	token( at: int ): $bog_wire_self_lex_token {
-		return lexed.tokens.get( at ) ?? $bog_wire_self_lex_token{ kind: "end", text: "", row: lexed.row, col: lexed.col, size: 0 }
+	token( at: int ): $wire_self_lex_token {
+		return lexed.tokens.get( at ) ?? $wire_self_lex_token{ kind: "end", text: "", row: lexed.row, col: lexed.col, size: 0 }
 	}
 
 	sort( at: int ) {
@@ -148,43 +148,43 @@ object $bog_wire_self_parse {
 		return lexed.stop != none ? lexed_stop : whole_end( expr( 0, false ) )
 	}
 
-	whole_end( value: $bog_wire_self_parse_tree ) {
+	whole_end( value: $wire_self_parse_tree ) {
 		return sort( value.end ) == "end" ? value : stop( value.end, "Expected \}" )
 	}
 
 	done( dump: text, end: int ) {
-		return $bog_wire_self_parse_step{ dump, end }
+		return $wire_self_parse_step{ dump, end }
 	}
 
-	node( kind: text, value: text, kids: list $bog_wire_self_parse_node, at: int ) {
-		return $bog_wire_self_parse_node{ kind, value, kids, row: row( at ), col: col( at ) }
+	node( kind: text, value: text, kids: list $wire_self_parse_node, at: int ) {
+		return $wire_self_parse_node{ kind, value, kids, row: row( at ), col: col( at ) }
 	}
 
-	got( node: $bog_wire_self_parse_node, end: int ) {
-		return $bog_wire_self_parse_tree{ node, end }
+	got( node: $wire_self_parse_node, end: int ) {
+		return $wire_self_parse_tree{ node, end }
 	}
 
 	none_more( end: int ) {
-		return $bog_wire_self_parse_trees{ nodes: [], end }
+		return $wire_self_parse_trees{ nodes: [], end }
 	}
 
-	cons( node: $bog_wire_self_parse_node, rest: $bog_wire_self_parse_trees ) {
-		return $bog_wire_self_parse_trees{ nodes: [ node, ... rest.nodes ], end: rest.end }
+	cons( node: $wire_self_parse_node, rest: $wire_self_parse_trees ) {
+		return $wire_self_parse_trees{ nodes: [ node, ... rest.nodes ], end: rest.end }
 	}
 
 	filled( part: text ) {
 		return part != ""
 	}
 
-	spaced( node: $bog_wire_self_parse_node ): text {
+	spaced( node: $wire_self_parse_node ): text {
 		return " {dump( node )}"
 	}
 
-	tabbed( node: $bog_wire_self_parse_node ): text {
+	tabbed( node: $wire_self_parse_node ): text {
 		return "\n\t{dump( node )}"
 	}
 
-	head( node: $bog_wire_self_parse_node ): text {
+	head( node: $wire_self_parse_node ): text {
 		return [
 			node.kind == "solid" ? "solid" : "",
 			node.value,
@@ -193,7 +193,7 @@ object $bog_wire_self_parse {
 		].filter( filled ).join( " " )
 	}
 
-	dump( node: $bog_wire_self_parse_node ): text {
+	dump( node: $wire_self_parse_node ): text {
 		return forms.get( node.kind ) ?? false ? "({[ node.value, ... node.kids.map( dump ) ].join( " " )})"
 			: node.kind == "list" ? "[{node.kids.map( dump ).join( " " )}]"
 			: node.kind == "dict" ? "[{node.kids.size == 0 ? ":" : node.kids.map( dump ).join( " " )}]"
@@ -218,17 +218,17 @@ object $bog_wire_self_parse {
 			: node.value
 	}
 
-	branch_dump( node: $bog_wire_self_parse_node ): text {
+	branch_dump( node: $wire_self_parse_node ): text {
 		return node.kids.at( 2 ).kids.size == 0
 			? "(if {dump( node.kids.at( 0 ) )} ({node.kids.at( 1 ).kids.map( dump ).join( " " )}))"
 			: "(if {dump( node.kids.at( 0 ) )} ({node.kids.at( 1 ).kids.map( dump ).join( " " )}) ({node.kids.at( 2 ).kids.map( dump ).join( " " )}))"
 	}
 
-	decls( at: int ): $bog_wire_self_parse_trees {
+	decls( at: int ): $wire_self_parse_trees {
 		return sort( at ) == "end" ? none_more( at ) : decls_next( decl( at ) )
 	}
 
-	decls_next( decl: $bog_wire_self_parse_tree ) {
+	decls_next( decl: $wire_self_parse_tree ) {
 		return cons( decl.node, decls( decl.end ) )
 	}
 
@@ -248,18 +248,18 @@ object $bog_wire_self_parse {
 		return record_end( at, fields( opening( at + 1 ) ) )
 	}
 
-	record_end( at: int, fields: $bog_wire_self_parse_trees ) {
+	record_end( at: int, fields: $wire_self_parse_trees ) {
 		return got( node( "type", word( at + 1 ), fields.nodes, at ), fields.end )
 	}
 
-	fields( at: int ): $bog_wire_self_parse_trees {
+	fields( at: int ): $wire_self_parse_trees {
 		return is( at, "\}" ) ? none_more( at + 1 )
 			: !named( at ) ? stop( at, "Expected name" )
 			: !is( at + 1, ":" ) ? stop( at + 1, "Expected :" )
 			: field_next( at, kind_of( at + 2 ) )
 	}
 
-	field_next( at: int, kind: $bog_wire_self_parse_tree ) {
+	field_next( at: int, kind: $wire_self_parse_tree ) {
 		return cons( node( "prop", word( at ), [ kind.node ], at ), fields( is( kind.end, "," ) ? kind.end + 1 : kind.end ) )
 	}
 
@@ -267,15 +267,15 @@ object $bog_wire_self_parse {
 		return instance_end( at, members( opening( at + 1 ) ) )
 	}
 
-	instance_end( at: int, members: $bog_wire_self_parse_trees ) {
+	instance_end( at: int, members: $wire_self_parse_trees ) {
 		return got( node( "object", word( at + 1 ), members.nodes, at ), members.end )
 	}
 
-	members( at: int ): $bog_wire_self_parse_trees {
+	members( at: int ): $wire_self_parse_trees {
 		return is( at, "\}" ) ? none_more( at + 1 ) : members_next( member( at ) )
 	}
 
-	members_next( member: $bog_wire_self_parse_tree ) {
+	members_next( member: $wire_self_parse_tree ) {
 		return cons( member.node, members( member.end ) )
 	}
 
@@ -289,11 +289,11 @@ object $bog_wire_self_parse {
 		return act_body( at, params( at + 1 ) )
 	}
 
-	act_body( at: int, params: $bog_wire_self_parse_tree ) {
+	act_body( at: int, params: $wire_self_parse_tree ) {
 		return act_end( at, params.node, block( params.end ) )
 	}
 
-	act_end( at: int, params: $bog_wire_self_parse_node, body: $bog_wire_self_parse_tree ) {
+	act_end( at: int, params: $wire_self_parse_node, body: $wire_self_parse_tree ) {
 		return got( node( "action", word( at ), [ params, body.node ], at ), body.end )
 	}
 
@@ -303,19 +303,19 @@ object $bog_wire_self_parse {
 			: memo_type( sort, at, false, node( "params", "", [], at ), at + 1 )
 	}
 
-	memo_params( sort: text, at: int, params: $bog_wire_self_parse_tree ) {
+	memo_params( sort: text, at: int, params: $wire_self_parse_tree ) {
 		return memo_type( sort, at, true, params.node, params.end )
 	}
 
-	memo_type( sort: text, at: int, braced: bool, params: $bog_wire_self_parse_node, end: int ) {
+	memo_type( sort: text, at: int, braced: bool, params: $wire_self_parse_node, end: int ) {
 		return is( end, ":" ) ? memo_typed( sort, at, braced, params, kind_of( end + 1 ) ) : memo_body( sort, at, braced, params, node( "auto", "", [], end ), end )
 	}
 
-	memo_typed( sort: text, at: int, braced: bool, params: $bog_wire_self_parse_node, kind: $bog_wire_self_parse_tree ) {
+	memo_typed( sort: text, at: int, braced: bool, params: $wire_self_parse_node, kind: $wire_self_parse_tree ) {
 		return memo_body( sort, at, braced, params, kind.node, kind.end )
 	}
 
-	memo_body( sort: text, at: int, braced: bool, params: $bog_wire_self_parse_node, kind: $bog_wire_self_parse_node, end: int ) {
+	memo_body( sort: text, at: int, braced: bool, params: $wire_self_parse_node, kind: $wire_self_parse_node, end: int ) {
 		return is( end, "=" ) ? stop( end, "Write the body: \{ return … \}" )
 			: is( end, "\{" ) && !is( end + 1, "return" ) ? stop( end + 1, "Expected return" )
 			: is( end, "\{" ) ? memo_end( sort, at, params, kind, expr( end + 2, false ) )
@@ -323,7 +323,7 @@ object $bog_wire_self_parse {
 			: got( node( "abstract", word( at ), [ kind ], at ), end )
 	}
 
-	memo_end( sort: text, at: int, params: $bog_wire_self_parse_node, kind: $bog_wire_self_parse_node, body: $bog_wire_self_parse_tree ) {
+	memo_end( sort: text, at: int, params: $wire_self_parse_node, kind: $wire_self_parse_node, body: $wire_self_parse_tree ) {
 		return !is( body.end, "\}" ) ? stop( body.end, "Expected \}" ) : got( node( sort, word( at ), [ params, kind, body.node ], at ), body.end + 1 )
 	}
 
@@ -331,13 +331,13 @@ object $bog_wire_self_parse {
 		return !is( at, "(" ) ? stop( at, "Expected (" ) : params_check( at, param( at + 1 ) )
 	}
 
-	params_check( at: int, params: $bog_wire_self_parse_params ) {
+	params_check( at: int, params: $wire_self_parse_params ) {
 		return params.nexts > 1 || params.nexts == 1 && !params.last ? stop_at( params.row, params.col, "Only the last param can be next" )
 			: got( node( "params", "", params.nodes, at ), params.end )
 	}
 
-	param( at: int ): $bog_wire_self_parse_params {
-		return is( at, ")" ) ? $bog_wire_self_parse_params{ nodes: [], end: at + 1, row: 0, col: 0, nexts: 0, last: false }
+	param( at: int ): $wire_self_parse_params {
+		return is( at, ")" ) ? $wire_self_parse_params{ nodes: [], end: at + 1, row: 0, col: 0, nexts: 0, last: false }
 			: !named( at ) ? stop( at, "Expected name" )
 			: param_colon( at, is( at + 1, "?" ) ? at + 2 : at + 1 )
 	}
@@ -346,14 +346,14 @@ object $bog_wire_self_parse {
 		return !is( colon, ":" ) ? stop( colon, "Expected :" ) : param_type( at, kind_of( colon + 1 ) )
 	}
 
-	param_type( at: int, kind: $bog_wire_self_parse_tree ) {
+	param_type( at: int, kind: $wire_self_parse_tree ) {
 		return is( kind.end, ")" ) ? param_next( at, kind.node, param( kind.end ) )
 			: is( kind.end, "," ) ? param_next( at, kind.node, param( kind.end + 1 ) )
 			: stop( kind.end, "Expected ," )
 	}
 
-	param_next( at: int, kind: $bog_wire_self_parse_node, rest: $bog_wire_self_parse_params ) {
-		return $bog_wire_self_parse_params{
+	param_next( at: int, kind: $wire_self_parse_node, rest: $wire_self_parse_params ) {
+		return $wire_self_parse_params{
 			nodes: [ node( is( at + 1, "?" ) ? "next" : "param", word( at ), [ kind ], at ), ... rest.nodes ]
 			end: rest.end
 			row: is( at + 1, "?" ) ? row( at ) : rest.row
@@ -363,7 +363,7 @@ object $bog_wire_self_parse {
 		}
 	}
 
-	kind_of( at: int ): $bog_wire_self_parse_tree {
+	kind_of( at: int ): $wire_self_parse_tree {
 		return sort( at ) == "fqn" ? maybe( got( node( "ref", word( at ), [], at ), at + 1 ) )
 			: sort( at ) == "name" && ( prims.get( word( at ) ) ?? false ) ? maybe( got( node( "prim", word( at ), [], at ), at + 1 ) )
 			: is( at, "list" ) ? maybe( kind_list( at, kind_of( at + 1 ) ) )
@@ -371,19 +371,19 @@ object $bog_wire_self_parse {
 			: stop( at, "Expected type" )
 	}
 
-	kind_list( at: int, item: $bog_wire_self_parse_tree ) {
+	kind_list( at: int, item: $wire_self_parse_tree ) {
 		return got( node( "list_type", "", [ item.node ], at ), item.end )
 	}
 
-	kind_dict( at: int, key: $bog_wire_self_parse_tree ) {
+	kind_dict( at: int, key: $wire_self_parse_tree ) {
 		return kind_dict_item( at, key, kind_of( key.end ) )
 	}
 
-	kind_dict_item( at: int, key: $bog_wire_self_parse_tree, item: $bog_wire_self_parse_tree ) {
+	kind_dict_item( at: int, key: $wire_self_parse_tree, item: $wire_self_parse_tree ) {
 		return got( node( "dict_type", "", [ key.node, item.node ], at ), item.end )
 	}
 
-	maybe( kind: $bog_wire_self_parse_tree ): $bog_wire_self_parse_tree {
+	maybe( kind: $wire_self_parse_tree ): $wire_self_parse_tree {
 		return !is( kind.end, "?" ) ? kind : maybe( got( node( "maybe", "", [ kind.node ], kind.end ), kind.end + 1 ) )
 	}
 
@@ -391,64 +391,64 @@ object $bog_wire_self_parse {
 		return is( at, "\{" ) ? block_end( at, statements( at + 1 ) ) : stop( at, "Expected \{" )
 	}
 
-	block_end( at: int, body: $bog_wire_self_parse_trees ) {
+	block_end( at: int, body: $wire_self_parse_trees ) {
 		return got( node( "block", "", body.nodes, at ), body.end )
 	}
 
-	statements( at: int ): $bog_wire_self_parse_trees {
+	statements( at: int ): $wire_self_parse_trees {
 		return is( at, "\}" ) ? none_more( at + 1 ) : statements_next( statement( at ) )
 	}
 
-	statements_next( statement: $bog_wire_self_parse_tree ) {
+	statements_next( statement: $wire_self_parse_tree ) {
 		return cons( statement.node, statements( statement.end ) )
 	}
 
-	statement( at: int ): $bog_wire_self_parse_tree {
+	statement( at: int ): $wire_self_parse_tree {
 		return is( at, "if" ) ? branch( at, expr( at + 1, true ) )
 			: is( at, "else" ) ? stop( at, "else without if" )
 			: plain( expr( at, false ) )
 	}
 
-	plain( value: $bog_wire_self_parse_tree ) {
+	plain( value: $wire_self_parse_tree ) {
 		return value.node.kind == "cond"
 			? stop_at( value.node.row, value.node.col, "Use if … \{ … \} else \{ … \} for branches in action" )
 			: value
 	}
 
-	branch( at: int, test: $bog_wire_self_parse_tree ) {
+	branch( at: int, test: $wire_self_parse_tree ) {
 		return branch_then( at, test.node, block( test.end ) )
 	}
 
-	branch_then( at: int, test: $bog_wire_self_parse_node, then: $bog_wire_self_parse_tree ) {
+	branch_then( at: int, test: $wire_self_parse_node, then: $wire_self_parse_tree ) {
 		return !is( then.end, "else" ) ? got( node( "if", "", [ test, then.node, node( "block", "", [], then.end ) ], at ), then.end )
 			: branch_else( at, test, then.node, is( then.end + 1, "if" ) ? branch_nested( then.end + 1, statement( then.end + 1 ) ) : block( then.end + 1 ) )
 	}
 
-	branch_nested( at: int, inner: $bog_wire_self_parse_tree ) {
+	branch_nested( at: int, inner: $wire_self_parse_tree ) {
 		return got( node( "block", "", [ inner.node ], at ), inner.end )
 	}
 
-	branch_else( at: int, test: $bog_wire_self_parse_node, then: $bog_wire_self_parse_node, other: $bog_wire_self_parse_tree ) {
+	branch_else( at: int, test: $wire_self_parse_node, then: $wire_self_parse_node, other: $wire_self_parse_tree ) {
 		return got( node( "if", "", [ test, then, other.node ], at ), other.end )
 	}
 
-	expr( at: int, bare: bool ): $bog_wire_self_parse_tree {
+	expr( at: int, bare: bool ): $wire_self_parse_tree {
 		return cond( binary( 0, at, bare ), bare )
 	}
 
-	cond( test: $bog_wire_self_parse_tree, bare: bool ) {
+	cond( test: $wire_self_parse_tree, bare: bool ) {
 		return !is( test.end, "?" ) ? test : cond_then( test, expr( test.end + 1, bare ), bare )
 	}
 
-	cond_then( test: $bog_wire_self_parse_tree, then: $bog_wire_self_parse_tree, bare: bool ) {
+	cond_then( test: $wire_self_parse_tree, then: $wire_self_parse_tree, bare: bool ) {
 		return !is( then.end, ":" ) ? stop( then.end, "Expected :" ) : cond_else( test, then, expr( then.end + 1, bare ) )
 	}
 
-	cond_else( test: $bog_wire_self_parse_tree, then: $bog_wire_self_parse_tree, other: $bog_wire_self_parse_tree ) {
+	cond_else( test: $wire_self_parse_tree, then: $wire_self_parse_tree, other: $wire_self_parse_tree ) {
 		return got( node( "cond", "?", [ test.node, then.node, other.node ], test.end ), other.end )
 	}
 
-	binary( level: int, at: int, bare: bool ): $bog_wire_self_parse_tree {
+	binary( level: int, at: int, bare: bool ): $wire_self_parse_tree {
 		return level == 7 ? unary( at, bare ) : binary_tail( level, binary( level + 1, at, bare ), bare )
 	}
 
@@ -456,43 +456,43 @@ object $bog_wire_self_parse {
 		return sort( at ) == "punct" && ( levels.get( word( at ) ) ?? -1 ) == level
 	}
 
-	binary_tail( level: int, left: $bog_wire_self_parse_tree, bare: bool ): $bog_wire_self_parse_tree {
+	binary_tail( level: int, left: $wire_self_parse_tree, bare: bool ): $wire_self_parse_tree {
 		return !operator( level, left.end ) ? left : binary_tail( level, binary_join( left, binary( level + 1, left.end + 1, bare ) ), bare )
 	}
 
-	binary_join( left: $bog_wire_self_parse_tree, right: $bog_wire_self_parse_tree ) {
+	binary_join( left: $wire_self_parse_tree, right: $wire_self_parse_tree ) {
 		return got( node( "binary", word( left.end ), [ left.node, right.node ], left.end ), right.end )
 	}
 
-	unary( at: int, bare: bool ): $bog_wire_self_parse_tree {
+	unary( at: int, bare: bool ): $wire_self_parse_tree {
 		return is( at, "-" ) || is( at, "!" ) ? unary_join( at, unary( at + 1, bare ) ) : postfix( primary( at, bare ) )
 	}
 
-	unary_join( at: int, value: $bog_wire_self_parse_tree ) {
+	unary_join( at: int, value: $wire_self_parse_tree ) {
 		return got( node( "unary", word( at ), [ value.node ], at ), value.end )
 	}
 
-	postfix( value: $bog_wire_self_parse_tree ): $bog_wire_self_parse_tree {
+	postfix( value: $wire_self_parse_tree ): $wire_self_parse_tree {
 		return is( value.end, "(" ) ? postfix( call( value, args( value.end + 1 ) ) )
 			: is( value.end, "." ) || is( value.end, "?." ) ? postfix( member_of( value, value.end + 1 ) )
 			: value
 	}
 
-	call( callee: $bog_wire_self_parse_tree, args: $bog_wire_self_parse_trees ) {
+	call( callee: $wire_self_parse_tree, args: $wire_self_parse_trees ) {
 		return got( node( "call", "call", [ callee.node, ... args.nodes ], callee.end ), args.end )
 	}
 
-	args( at: int ): $bog_wire_self_parse_trees {
+	args( at: int ): $wire_self_parse_trees {
 		return is( at, ")" ) ? none_more( at + 1 ) : args_next( expr( at, false ) )
 	}
 
-	args_next( arg: $bog_wire_self_parse_tree ) {
+	args_next( arg: $wire_self_parse_tree ) {
 		return is( arg.end, ")" ) ? cons( arg.node, args( arg.end ) )
 			: is( arg.end, "," ) ? cons( arg.node, args( arg.end + 1 ) )
 			: stop( arg.end, "Expected ," )
 	}
 
-	member_of( target: $bog_wire_self_parse_tree, at: int ) {
+	member_of( target: $wire_self_parse_tree, at: int ) {
 		return sort( at ) != "name" ? stop( at, "Expected name" ) : got( node( "field", word( at - 1 ), [ target.node, node( "name", word( at ), [], at ) ], at ), at + 1 )
 	}
 
@@ -513,7 +513,7 @@ object $bog_wire_self_parse {
 			: got( node( "name", word( at ), [], at ), at + 1 )
 	}
 
-	paren( value: $bog_wire_self_parse_tree ) {
+	paren( value: $wire_self_parse_tree ) {
 		return !is( value.end, ")" ) ? stop( value.end, "Expected )" ) : got( value.node, value.end + 1 )
 	}
 
@@ -524,11 +524,11 @@ object $bog_wire_self_parse {
 			: got( node( "fqn", word( at ), [], at ), at + 1 )
 	}
 
-	make( at: int, entries: $bog_wire_self_parse_trees ) {
+	make( at: int, entries: $wire_self_parse_trees ) {
 		return got( node( "make", word( at ), entries.nodes, at ), entries.end )
 	}
 
-	entries( at: int, bare: bool ): $bog_wire_self_parse_trees {
+	entries( at: int, bare: bool ): $wire_self_parse_trees {
 		return is( at, "\}" ) ? none_more( at + 1 )
 			: !named( at ) ? stop( at, "Expected name" )
 			: is( at + 1, "<=" ) || is( at + 1, ":" ) ? entry_value( at, expr( at + 2, bare ), bare )
@@ -536,11 +536,11 @@ object $bog_wire_self_parse {
 			: entry_next( node( "short", word( at ), [], at ), at + 1, bare )
 	}
 
-	entry_value( at: int, value: $bog_wire_self_parse_tree, bare: bool ) {
+	entry_value( at: int, value: $wire_self_parse_tree, bare: bool ) {
 		return entry_next( node( is( at + 1, "<=" ) ? "bind" : "set", word( at ), [ value.node ], at ), value.end, bare )
 	}
 
-	entry_next( entry: $bog_wire_self_parse_node, at: int, bare: bool ) {
+	entry_next( entry: $wire_self_parse_node, at: int, bare: bool ) {
 		return cons( entry, entries( is( at, "," ) ? at + 1 : at, bare ) )
 	}
 
@@ -551,54 +551,54 @@ object $bog_wire_self_parse {
 			: items_head( open, expr( open + 1, false ) )
 	}
 
-	items_head( open: int, first: $bog_wire_self_parse_tree ) {
+	items_head( open: int, first: $wire_self_parse_tree ) {
 		return is( first.end, ":" ) ? dict_of( open, pairs( [], first, expr( first.end + 1, false ) ) ) : listed( open, items_next( first.node, first.end ) )
 	}
 
-	listed( open: int, items: $bog_wire_self_parse_trees ) {
+	listed( open: int, items: $wire_self_parse_trees ) {
 		return got( node( "list", "", items.nodes, open ), items.end )
 	}
 
-	dict_of( open: int, pairs: $bog_wire_self_parse_trees ) {
+	dict_of( open: int, pairs: $wire_self_parse_trees ) {
 		return got( node( "dict", "", pairs.nodes, open ), pairs.end )
 	}
 
-	items_from( at: int ): $bog_wire_self_parse_trees {
+	items_from( at: int ): $wire_self_parse_trees {
 		return is( at, "]" ) ? none_more( at + 1 )
 			: is( at, "..." ) ? spread( at, expr( at + 1, false ) )
 			: items_item( expr( at, false ) )
 	}
 
-	spread( at: int, value: $bog_wire_self_parse_tree ) {
+	spread( at: int, value: $wire_self_parse_tree ) {
 		return items_next( node( "spread", "", [ value.node ], at ), value.end )
 	}
 
-	items_item( value: $bog_wire_self_parse_tree ) {
+	items_item( value: $wire_self_parse_tree ) {
 		return items_next( value.node, value.end )
 	}
 
-	items_next( item: $bog_wire_self_parse_node, at: int ): $bog_wire_self_parse_trees {
+	items_next( item: $wire_self_parse_node, at: int ): $wire_self_parse_trees {
 		return is( at, "]" ) ? cons( item, items_from( at ) )
 			: is( at, "," ) ? cons( item, items_from( at + 1 ) )
 			: stop( at, "Expected ," )
 	}
 
-	pairs( done: list $bog_wire_self_parse_node, key: $bog_wire_self_parse_tree, value: $bog_wire_self_parse_tree ): $bog_wire_self_parse_trees {
+	pairs( done: list $wire_self_parse_node, key: $wire_self_parse_tree, value: $wire_self_parse_tree ): $wire_self_parse_trees {
 		return pairs_more( [ ... done, node( "pair", "", [ key.node, value.node ], key.end ) ], value.end )
 	}
 
-	pairs_more( done: list $bog_wire_self_parse_node, at: int ): $bog_wire_self_parse_trees {
+	pairs_more( done: list $wire_self_parse_node, at: int ): $wire_self_parse_trees {
 		return is( at, "," ) && !is( at + 1, "]" ) ? pair_key( done, expr( at + 1, false ) )
 			: is( at, "," ) ? pairs_end( done, at + 1 )
 			: pairs_end( done, at )
 	}
 
-	pair_key( done: list $bog_wire_self_parse_node, key: $bog_wire_self_parse_tree ) {
+	pair_key( done: list $wire_self_parse_node, key: $wire_self_parse_tree ) {
 		return !is( key.end, ":" ) ? stop( key.end, "Expected :" ) : pairs( done, key, expr( key.end + 1, false ) )
 	}
 
-	pairs_end( done: list $bog_wire_self_parse_node, at: int ) {
-		return is( at, "]" ) ? $bog_wire_self_parse_trees{ nodes: done, end: at + 1 } : stop( at, "Expected ]" )
+	pairs_end( done: list $wire_self_parse_node, at: int ) {
+		return is( at, "]" ) ? $wire_self_parse_trees{ nodes: done, end: at + 1 } : stop( at, "Expected ]" )
 	}
 
 	number( raw: text ) {
@@ -650,7 +650,7 @@ object $bog_wire_self_parse {
 		return quoted_end( at, parts( at, 0 ) )
 	}
 
-	quoted_end( at: int, parts: $bog_wire_self_parse_trees ) {
+	quoted_end( at: int, parts: $wire_self_parse_trees ) {
 		return got(
 			parts.nodes.size == 0 ? node( "empty", "(text )", [], at )
 				: parts.nodes.size == 1 && parts.nodes.at( 0 ).kind == "chunk" ? parts.nodes.at( 0 )
@@ -663,13 +663,13 @@ object $bog_wire_self_parse {
 		return stop_at( row( at ), col( at ) + 1 + index, reason )
 	}
 
-	parts( at: int, index: int ): $bog_wire_self_parse_trees {
+	parts( at: int, index: int ): $wire_self_parse_trees {
 		return index >= word( at ).size ? none_more( index )
 			: char_at( word( at ), index ) == "\{" ? part_expr( at, index, close( word( at ), index, 0 ) )
 			: part_chunk( at, chunk( at, index ) )
 	}
 
-	part_chunk( at: int, chunk: $bog_wire_self_parse_step ) {
+	part_chunk( at: int, chunk: $wire_self_parse_step ) {
 		return cons( node( "chunk", json( chunk.dump ), [], at ), parts( at, chunk.end ) )
 	}
 
@@ -677,11 +677,11 @@ object $bog_wire_self_parse {
 		return end < 0 ? text_stop( at, index, "Unclosed \{" ) : part_inner( at, end, sub( word( at ).slice( index + 1, end ), row( at ), col( at ) + 2 + index ).whole )
 	}
 
-	part_inner( at: int, end: int, inner: $bog_wire_self_parse_tree ) {
+	part_inner( at: int, end: int, inner: $wire_self_parse_tree ) {
 		return cons( inner.node, parts( at, end + 1 ) )
 	}
 
-	chunk( at: int, index: int ): $bog_wire_self_parse_step {
+	chunk( at: int, index: int ): $wire_self_parse_step {
 		return index >= word( at ).size || char_at( word( at ), index ) == "\{" ? done( "", index )
 			: char_at( word( at ), index ) == "\}" ? text_stop( at, index, "Unescaped \}" )
 			: char_at( word( at ), index ) == "\\" ? chunk_escape( at, index, escapes.get( char_at( word( at ), index + 1 ) ) )
@@ -692,7 +692,7 @@ object $bog_wire_self_parse {
 		return escaped == none ? text_stop( at, index, "Unknown escape" ) : chunk_join( escaped ?? "", chunk( at, index + 2 ) )
 	}
 
-	chunk_join( head: text, rest: $bog_wire_self_parse_step ) {
+	chunk_join( head: text, rest: $wire_self_parse_step ) {
 		return done( "{head}{rest.dump}", rest.end )
 	}
 

@@ -1,13 +1,13 @@
 namespace $ {
 
-	export type $bog_wire_check_type =
+	export type $wire_check_type =
 		| { kind: 'int' | 'float' | 'bool' | 'text' | 'none' | 'void' | 'never' | 'error' }
-		| { kind: 'list' | 'maybe', item: $bog_wire_check_type }
-		| { kind: 'dict', key: $bog_wire_check_type, item: $bog_wire_check_type }
+		| { kind: 'list' | 'maybe', item: $wire_check_type }
+		| { kind: 'dict', key: $wire_check_type, item: $wire_check_type }
 		| { kind: 'record' | 'object', name: string }
 		| { kind: 'method', owner: string, member: string }
 
-	export type $bog_wire_check_ref =
+	export type $wire_check_ref =
 		| { kind: 'param', name: string }
 		| { kind: 'self' }
 		| { kind: 'member', owner: string, member: string }
@@ -20,20 +20,20 @@ namespace $ {
 		| { kind: 'after', owner: string, member: string }
 		| { kind: 'invoke', owner: string, member: string, mode: 'read' | 'write' | 'action' }
 
-	export type $bog_wire_check_scope = {
-		owner: Extract< $bog_wire_ast_decl, { kind: 'object' } >
-		params: Map< string, $bog_wire_check_type >
+	export type $wire_check_scope = {
+		owner: Extract< $wire_ast_decl, { kind: 'object' } >
+		params: Map< string, $wire_check_type >
 		action: boolean
 	}
 
-	type Type = $bog_wire_check_type
-	type Ref = $bog_wire_check_ref
-	type Expr = $bog_wire_ast_expr
-	type Member = $bog_wire_ast_member
-	type Owner = Extract< $bog_wire_ast_decl, { kind: 'object' } >
-	type Shape = Extract< $bog_wire_ast_decl, { kind: 'record' } >
+	type Type = $wire_check_type
+	type Ref = $wire_check_ref
+	type Expr = $wire_ast_expr
+	type Member = $wire_ast_member
+	type Owner = Extract< $wire_ast_decl, { kind: 'object' } >
+	type Shape = Extract< $wire_ast_decl, { kind: 'record' } >
 
-	type Scope = $bog_wire_check_scope
+	type Scope = $wire_check_scope
 
 	const int = { kind: 'int' } as const
 	const float = { kind: 'float' } as const
@@ -93,11 +93,11 @@ namespace $ {
 
 	const builtins = new Set([ 'assert', 'print', 'warn', 'after', 'fail', 'failed', 'stdin', 'arg', 'file', 'dir', 'write', 'exec', 'serve', 'exit', 'respond', 'request_method', 'request_path', 'request_body' ])
 
-	export class $bog_wire_check {
+	export class $wire_check {
 
 		errors = [] as $mol_error_syntax[]
 
-		decls = new Map< string, $bog_wire_ast_decl >()
+		decls = new Map< string, $wire_ast_decl >()
 
 		effects = new Set< Expr >()
 
@@ -115,7 +115,7 @@ namespace $ {
 
 		scopes = new Map< Member, Scope >()
 
-		constructor( readonly modules: $bog_wire_ast_module[] ) {
+		constructor( readonly modules: $wire_ast_module[] ) {
 
 			for( const module of modules ) {
 				for( const decl of module.decls ) {
@@ -141,7 +141,7 @@ namespace $ {
 			return error
 		}
 
-		type( type: $bog_wire_ast_type ): Type {
+		type( type: $wire_ast_type ): Type {
 			switch( type.kind ) {
 				case 'prim': return { kind: type.name }
 				case 'list': return list( this.type( type.item ) )
@@ -206,7 +206,7 @@ namespace $ {
 			}
 		}
 
-		statements( body: $bog_wire_ast_stmt[], scope: Scope ) {
+		statements( body: $wire_ast_stmt[], scope: Scope ) {
 			for( const statement of body ) {
 
 				if( statement.kind === 'if' ) {
@@ -548,7 +548,7 @@ namespace $ {
 			return this.fail( expr.span, `${ show( target ) } has no ${ expr.name }` )
 		}
 
-		args( params: $bog_wire_ast_param[], args: Expr[], scope: Scope ) {
+		args( params: $wire_ast_param[], args: Expr[], scope: Scope ) {
 			params.forEach( ( param, index ) => {
 				const type = this.expr( args[ index ], scope )
 				const expected = this.type( param.type )

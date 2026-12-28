@@ -1,6 +1,6 @@
 namespace $ {
 
-	function type_dump( type: $bog_wire_ast_type ): string {
+	function type_dump( type: $wire_ast_type ): string {
 		switch( type.kind ) {
 			case 'prim': return type.name
 			case 'ref': return type.name
@@ -10,7 +10,7 @@ namespace $ {
 		}
 	}
 
-	function expr_dump( expr: $bog_wire_ast_expr ): string {
+	function expr_dump( expr: $wire_ast_expr ): string {
 		const dump = expr_dump
 
 		switch( expr.kind ) {
@@ -45,18 +45,18 @@ namespace $ {
 		return `(${ [ expr.type, ... entries ].join( ' ' ) })`
 	}
 
-	function stmt_dump( stmt: $bog_wire_ast_stmt ): string {
+	function stmt_dump( stmt: $wire_ast_stmt ): string {
 		if( stmt.kind !== 'if' ) return expr_dump( stmt )
 		const then = stmt.then.map( stmt_dump ).join( ' ' )
 		if( !stmt.else.length ) return `(if ${ expr_dump( stmt.test ) } (${ then }))`
 		return `(if ${ expr_dump( stmt.test ) } (${ then }) (${ stmt.else.map( stmt_dump ).join( ' ' ) }))`
 	}
 
-	function params( list: $bog_wire_ast_param[] ) {
+	function params( list: $wire_ast_param[] ) {
 		return `(${ list.map( param => `${ param.name }${ param.next ? '?' : '' }: ${ type_dump( param.type ) }` ).join( ', ' ) })`
 	}
 
-	function member_dump( member: $bog_wire_ast_member ): string {
+	function member_dump( member: $wire_ast_member ): string {
 		const type = type_dump
 
 		switch( member.kind ) {
@@ -78,7 +78,7 @@ namespace $ {
 		}
 	}
 
-	export function $bog_wire_ast_dump( module: $bog_wire_ast_module ) {
+	export function $wire_ast_dump( module: $wire_ast_module ) {
 		return module.decls.map( decl => {
 			if( decl.kind === 'record' ) {
 				return `(type ${ decl.name }${ decl.fields.map( field => ` (${ field.name } ${ type_dump( field.type ) })` ).join( '' ) })`

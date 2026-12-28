@@ -1,22 +1,22 @@
-object $bog_wire_shop {
+object $wire_shop {
 
 	solid catalog() {
-		return $bog_wire_shop_catalog()
+		return $wire_shop_catalog()
 	}
 
 	solid cart() {
-		return $bog_wire_shop_cart()
+		return $wire_shop_cart()
 	}
 
 	line( sku: text ) {
-		return $bog_wire_shop_line()
+		return $wire_shop_line()
 	}
 
-	line_sum( line: $bog_wire_shop_line ) {
+	line_sum( line: $wire_shop_line ) {
 		return line.sum
 	}
 
-	line_label( line: $bog_wire_shop_line ) {
+	line_label( line: $wire_shop_line ) {
 		return line.label
 	}
 

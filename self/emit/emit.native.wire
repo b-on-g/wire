@@ -1,11 +1,11 @@
-object $bog_wire_self_emit_main {
+object $wire_self_emit_main {
 
 	paths( at: int ): list text {
 		return ( stdin( at ) ?? "" ) == "" ? [] : [ stdin( at ) ?? "", ... paths( at + 1 ) ]
 	}
 
 	emitter() {
-		return $bog_wire_self_emit{
+		return $wire_self_emit{
 			mode <= stdin( 0 ) ?? ""
 			pack <= stdin( 1 ) ?? ""
 			paths <= paths( 2 )

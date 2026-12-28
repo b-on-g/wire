@@ -1,12 +1,12 @@
 namespace $ {
 
 	function expr( source: string ) {
-		return $bog_wire_ast_dump( $bog_wire_parse( `object $bog_wire_parse_t {\n\te() { return ${ source } }\n}` ) ).replace( /^\(object \$bog_wire_parse_t\n\t\(memo e (.*)\)\)$/s, '$1' )
+		return $wire_ast_dump( $wire_parse( `object $wire_parse_t {\n\te() { return ${ source } }\n}` ) ).replace( /^\(object \$wire_parse_t\n\t\(memo e (.*)\)\)$/s, '$1' )
 	}
 
 	function failure( source: string ) {
 		try {
-			$bog_wire_parse( source )
+			$wire_parse( source )
 		} catch( error: any ) {
 			return `${ error.reason } ${ error.span.row }:${ error.span.col }`
 		}
@@ -46,8 +46,8 @@ namespace $ {
 		},
 
 		'dict type'() {
-			const source = 'object $bog_wire_parse_x {\n\tpair( a: dict text int?, b: dict int list text ) { return a }\n}'
-			$mol_assert_equal( $bog_wire_ast_dump( $bog_wire_parse( source ) ).includes( 'a: dict text int?, b: dict int list text' ), true )
+			const source = 'object $wire_parse_x {\n\tpair( a: dict text int?, b: dict int list text ) { return a }\n}'
+			$mol_assert_equal( $wire_ast_dump( $wire_parse( source ) ).includes( 'a: dict text int?, b: dict int list text' ), true )
 		},
 
 		'text interpolation'() {
@@ -56,19 +56,19 @@ namespace $ {
 		},
 
 		'object with binds'() {
-			$mol_assert_equal( expr( '$bog_wire_parse_line {\n\t\tsku <= key\n\t\tcart <= cart.main\n\t}' ), '($bog_wire_parse_line sku<=key cart<=(. cart main))' )
-			$mol_assert_equal( expr( '$bog_wire_parse_cart()' ), '($bog_wire_parse_cart)' )
+			$mol_assert_equal( expr( '$wire_parse_line {\n\t\tsku <= key\n\t\tcart <= cart.main\n\t}' ), '($wire_parse_line sku<=key cart<=(. cart main))' )
+			$mol_assert_equal( expr( '$wire_parse_cart()' ), '($wire_parse_cart)' )
 		},
 
 		'record with short and named fields'() {
-			$mol_assert_equal( expr( '$bog_wire_parse_item{ sku, qty: n + 1 }' ), '($bog_wire_parse_item sku qty:(+ n 1))' )
+			$mol_assert_equal( expr( '$wire_parse_item{ sku, qty: n + 1 }' ), '($wire_parse_item sku qty:(+ n 1))' )
 		},
 
 		'members'() {
 			const source = [
-				'object $bog_wire_parse_x {',
+				'object $wire_parse_x {',
 				'	sku: text',
-				'	solid items( next?: list $bog_wire_parse_item ) { return next ?? [] }',
+				'	solid items( next?: list $wire_parse_item ) { return next ?? [] }',
 				'	qty( sku: text ): int { return 0 }',
 				'	total() { return 1 }',
 				'	solid ids( next?: list text ) {',
@@ -80,10 +80,10 @@ namespace $ {
 				'	}',
 				'}',
 			].join( '\n' )
-			$mol_assert_equal( $bog_wire_ast_dump( $bog_wire_parse( source ) ), [
-				'(object $bog_wire_parse_x',
+			$mol_assert_equal( $wire_ast_dump( $wire_parse( source ) ), [
+				'(object $wire_parse_x',
 				'	(abstract sku text)',
-				'	(memo solid items (next?: list $bog_wire_parse_item) (?? next []))',
+				'	(memo solid items (next?: list $wire_parse_item) (?? next []))',
 				'	(memo qty (sku: text) : int 0)',
 				'	(memo total 1)',
 				'	(memo solid ids (next?: list text) (?? next []))',
@@ -93,7 +93,7 @@ namespace $ {
 
 		'if in action'() {
 			const source = [
-				'object $bog_wire_parse_x {',
+				'object $wire_parse_x {',
 				'	action pick( n: int ) {',
 				'		if n > 1 {',
 				'			print( "many" )',
@@ -109,78 +109,78 @@ namespace $ {
 				'	}',
 				'}',
 			].join( '\n' )
-			$mol_assert_equal( $bog_wire_ast_dump( $bog_wire_parse( source ) ), [
-				'(object $bog_wire_parse_x',
+			$mol_assert_equal( $wire_ast_dump( $wire_parse( source ) ), [
+				'(object $wire_parse_x',
 				'	(action pick (n: int) (if (> n 1) ((call print "many") (call done)) ((if (== n 1) ((call print "one")) ((call print "none"))))) (if ok ()) (if a ((call b)))))',
 			].join( '\n' ) )
 		},
 
 		'if condition ends before {'() {
 			const source = [
-				'object $bog_wire_parse_x {',
+				'object $wire_parse_x {',
 				'	action pick() {',
-				'		if x == $bog_wire_parse_rec { print( "rec" ) }',
-				'		if ( a == $bog_wire_parse_y{ f: 1 } ) { print( "y" ) }',
-				'		if has( $bog_wire_parse_y{ f } ) && [ $bog_wire_parse_y{ f } ] != [] { done() }',
+				'		if x == $wire_parse_rec { print( "rec" ) }',
+				'		if ( a == $wire_parse_y{ f: 1 } ) { print( "y" ) }',
+				'		if has( $wire_parse_y{ f } ) && [ $wire_parse_y{ f } ] != [] { done() }',
 				'	}',
 				'}',
 			].join( '\n' )
-			$mol_assert_equal( $bog_wire_ast_dump( $bog_wire_parse( source ) ), [
-				'(object $bog_wire_parse_x',
-				'	(action pick () (if (== x $bog_wire_parse_rec) ((call print "rec"))) (if (== a ($bog_wire_parse_y f:1)) ((call print "y"))) (if (&& (call has ($bog_wire_parse_y f)) (!= [($bog_wire_parse_y f)] [])) ((call done)))))',
+			$mol_assert_equal( $wire_ast_dump( $wire_parse( source ) ), [
+				'(object $wire_parse_x',
+				'	(action pick () (if (== x $wire_parse_rec) ((call print "rec"))) (if (== a ($wire_parse_y f:1)) ((call print "y"))) (if (&& (call has ($wire_parse_y f)) (!= [($wire_parse_y f)] [])) ((call done)))))',
 			].join( '\n' ) )
 		},
 
 		'keywords as names where place is unambiguous'() {
 			const source = [
-				'type $bog_wire_parse_node {',
+				'type $wire_parse_node {',
 				'	type: text',
 				'	if: int, solid: bool',
 				'}',
-				'object $bog_wire_parse_x {',
+				'object $wire_parse_x {',
 				'	solid: text',
 				'	action: int',
-				'	type( object: int, if: text, action?: bool ) { return $bog_wire_parse_node{ type: object.type, if: action, solid } }',
+				'	type( object: int, if: text, action?: bool ) { return $wire_parse_node{ type: object.type, if: action, solid } }',
 				'	solid return() { return self.if.else }',
 				'	action action( type: int ) {',
 				'		solid( type )',
-				'		x.action( $bog_wire_parse_y{ type <= object } )',
+				'		x.action( $wire_parse_y{ type <= object } )',
 				'	}',
 				'}',
 			].join( '\n' )
-			$mol_assert_equal( $bog_wire_ast_dump( $bog_wire_parse( source ) ), [
-				'(type $bog_wire_parse_node (type text) (if int) (solid bool))',
-				'(object $bog_wire_parse_x',
+			$mol_assert_equal( $wire_ast_dump( $wire_parse( source ) ), [
+				'(type $wire_parse_node (type text) (if int) (solid bool))',
+				'(object $wire_parse_x',
 				'	(abstract solid text)',
 				'	(abstract action int)',
-				'	(memo type (object: int, if: text, action?: bool) ($bog_wire_parse_node type:(. object type) if:action solid))',
+				'	(memo type (object: int, if: text, action?: bool) ($wire_parse_node type:(. object type) if:action solid))',
 				'	(memo solid return (. (. self if) else))',
-				'	(action action (type: int) (call solid type) (call (. x action) ($bog_wire_parse_y type<=object))))',
+				'	(action action (type: int) (call solid type) (call (. x action) ($wire_parse_y type<=object))))',
 			].join( '\n' ) )
 		},
 
 		'keywords where place is ambiguous'() {
-			$mol_assert_equal( failure( 'object $bog_wire_parse_x {\n\te( if: int ) { return if }\n}' ), "'if' is a keyword, it can't be a value here 2:24" )
-			$mol_assert_equal( failure( 'object $bog_wire_parse_x {\n\te() { return $bog_wire_parse_y{ none } }\n}' ), "'none' is a keyword, it can't be a value here 2:34" )
-			$mol_assert_equal( failure( 'object $bog_wire_parse_x {\n\taction a() {\n\t\treturn( 1 )\n\t}\n}' ), "'return' is a keyword, it can't be a value here 3:3" )
+			$mol_assert_equal( failure( 'object $wire_parse_x {\n\te( if: int ) { return if }\n}' ), "'if' is a keyword, it can't be a value here 2:24" )
+			$mol_assert_equal( failure( 'object $wire_parse_x {\n\te() { return $wire_parse_y{ none } }\n}' ), "'none' is a keyword, it can't be a value here 2:30" )
+			$mol_assert_equal( failure( 'object $wire_parse_x {\n\taction a() {\n\t\treturn( 1 )\n\t}\n}' ), "'return' is a keyword, it can't be a value here 3:3" )
 		},
 
 		'record type'() {
-			$mol_assert_equal( $bog_wire_ast_dump( $bog_wire_parse( 'type $bog_wire_parse_item {\n\tsku: text\n\tqty: int?\n}' ) ), '(type $bog_wire_parse_item (sku text) (qty int?))' )
+			$mol_assert_equal( $wire_ast_dump( $wire_parse( 'type $wire_parse_item {\n\tsku: text\n\tqty: int?\n}' ) ), '(type $wire_parse_item (sku text) (qty int?))' )
 		},
 
 		'syntax errors point to place'() {
-			$mol_assert_equal( failure( 'object $bog_wire_parse_x {\n\tsku\n}' ), 'Expected { 3:1' )
-			$mol_assert_equal( failure( 'object $bog_wire_parse_x {\n\tsolid sku: text\n}' ), 'Expected { 3:1' )
-			$mol_assert_equal( failure( 'object $bog_wire_parse_x {\n\ttotal = 1\n}' ), 'Write the body: { return … } 2:8' )
-			$mol_assert_equal( failure( 'object $bog_wire_parse_x {\n\te() { return $bog_wire_parse_y( 1 ) }\n}' ), 'Objects take no arguments, bind properties with <= 2:34' )
-			$mol_assert_equal( failure( 'object $bog_wire_parse_x {\n\te( next?: int, a: int ) { return 1 }\n}' ), 'Only the last param can be next 2:5' )
-			$mol_assert_equal( failure( 'object $bog_wire_parse_x {\n\te() { return "a{b c}" }\n}' ), 'Expected } 2:20' )
-			$mol_assert_equal( failure( 'object $bog_wire_parse_x {\n\te() { return "a\\q" }\n}' ), 'Unknown escape 2:17' )
-			$mol_assert_equal( failure( 'thing $bog_wire_parse_x {}' ), 'Expected type or object 1:1' )
-			$mol_assert_equal( failure( 'object $bog_wire_parse_x {\n\taction a() {\n\t\tok ? b() : none\n\t}\n}' ), 'Use if … { … } else { … } for branches in action 3:6' )
-			$mol_assert_equal( failure( 'object $bog_wire_parse_x {\n\taction a() {\n\t\telse { b() }\n\t}\n}' ), 'else without if 3:3' )
-			$mol_assert_equal( failure( 'object $bog_wire_parse_x {\n\taction a() {\n\t\tif ok b()\n\t}\n}' ), 'Expected { 3:9' )
+			$mol_assert_equal( failure( 'object $wire_parse_x {\n\tsku\n}' ), 'Expected { 3:1' )
+			$mol_assert_equal( failure( 'object $wire_parse_x {\n\tsolid sku: text\n}' ), 'Expected { 3:1' )
+			$mol_assert_equal( failure( 'object $wire_parse_x {\n\ttotal = 1\n}' ), 'Write the body: { return … } 2:8' )
+			$mol_assert_equal( failure( 'object $wire_parse_x {\n\te() { return $wire_parse_y( 1 ) }\n}' ), 'Objects take no arguments, bind properties with <= 2:30' )
+			$mol_assert_equal( failure( 'object $wire_parse_x {\n\te( next?: int, a: int ) { return 1 }\n}' ), 'Only the last param can be next 2:5' )
+			$mol_assert_equal( failure( 'object $wire_parse_x {\n\te() { return "a{b c}" }\n}' ), 'Expected } 2:20' )
+			$mol_assert_equal( failure( 'object $wire_parse_x {\n\te() { return "a\\q" }\n}' ), 'Unknown escape 2:17' )
+			$mol_assert_equal( failure( 'thing $wire_parse_x {}' ), 'Expected type or object 1:1' )
+			$mol_assert_equal( failure( 'object $wire_parse_x {\n\taction a() {\n\t\tok ? b() : none\n\t}\n}' ), 'Use if … { … } else { … } for branches in action 3:6' )
+			$mol_assert_equal( failure( 'object $wire_parse_x {\n\taction a() {\n\t\telse { b() }\n\t}\n}' ), 'else without if 3:3' )
+			$mol_assert_equal( failure( 'object $wire_parse_x {\n\taction a() {\n\t\tif ok b()\n\t}\n}' ), 'Expected { 3:9' )
 		},
 
 	})

@@ -1,7 +1,7 @@
-object $bog_wire_salt_app {
+object $wire_salt_app {
 
 	solid salt() {
-		return $bog_wire_salt()
+		return $wire_salt()
 	}
 
 	action main() {

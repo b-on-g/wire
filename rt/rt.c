@@ -34,7 +34,7 @@ static const wire_type maybe_list_text_type = { WIRE_MAYBE, &list_text_type, 0, 
 
 static void fail( const char* message ) {
 	fflush( stdout );
-	fprintf( stderr, "$bog_wire: %s\n", message );
+	fprintf( stderr, "$wire: %s\n", message );
 	abort();
 }
 
@@ -1941,7 +1941,7 @@ static void stdin_calc( wire_obj* self, const wire_val* keys, const wire_val* ne
 
 static const wire_type* const stdin_keys[] = { &int_type };
 static const wire_member stdin_member = { "stdin", &maybe_text_type, false, 1, stdin_keys, stdin_calc, 0 };
-static const wire_class stdin_class = { "$bog_wire_stdin", 0, 1, 0 };
+static const wire_class stdin_class = { "$wire_stdin", 0, 1, 0 };
 
 static void stdin_ensure( void ) {
 	if( !input.obj ) input.obj = wire_obj_new( &stdin_class, true );
@@ -2098,7 +2098,7 @@ static const wire_type* const net_keys[] = { &int_type };
 static const wire_member net_method_member = { "request_method", &maybe_text_type, false, 1, net_keys, net_method_calc, 0 };
 static const wire_member net_path_member = { "request_path", &maybe_text_type, false, 1, net_keys, net_path_calc, 1 };
 static const wire_member net_body_member = { "request_body", &maybe_text_type, false, 1, net_keys, net_body_calc, 2 };
-static const wire_class net_class = { "$bog_wire_net", 0, 3, 0 };
+static const wire_class net_class = { "$wire_net", 0, 3, 0 };
 
 static wire_val net_value( const wire_member* member, int64_t index ) {
 	if( !net.obj ) net.obj = wire_obj_new( &net_class, true );

@@ -1,4 +1,4 @@
-object $bog_wire_if_test {
+object $wire_if_test {
 
 	solid log( next?: list text ) {
 		return next ?? []

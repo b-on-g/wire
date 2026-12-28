@@ -2,11 +2,11 @@
 Record type
 ================================================================================
 
-type $bog_wire_demo_point {
+type $wire_demo_point {
 	x: int
 	y: float,
 	tags: list text?
-	index: dict text $bog_wire_demo_point
+	index: dict text $wire_demo_point
 }
 
 --------------------------------------------------------------------------------
@@ -35,12 +35,12 @@ type $bog_wire_demo_point {
 Object members
 ================================================================================
 
-object $bog_wire_demo {
+object $wire_demo {
 
 	name: text
 
 	solid store() {
-		return $bog_wire_demo_store()
+		return $wire_demo_store()
 	}
 
 	count( key: text, next?: int ): int {
@@ -105,12 +105,12 @@ object $bog_wire_demo {
 Keywords as names
 ================================================================================
 
-type $bog_wire_demo_node {
+type $wire_demo_node {
 	type: text
-	kids: list $bog_wire_demo_node
+	kids: list $wire_demo_node
 }
 
-object $bog_wire_demo {
+object $wire_demo {
 
 	solid: text
 
@@ -119,8 +119,8 @@ object $bog_wire_demo {
 		fail( "{text}" )
 	}
 
-	if( node: $bog_wire_demo_node ) {
-		return failed( node.type ) ?? $bog_wire_demo_node{ type: text, kids: [] }
+	if( node: $wire_demo_node ) {
+		return failed( node.type ) ?? $wire_demo_node{ type: text, kids: [] }
 	}
 
 }

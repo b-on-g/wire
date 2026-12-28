@@ -2,7 +2,7 @@
 If else chain
 ================================================================================
 
-object $bog_wire_demo {
+object $wire_demo {
 	action step( n: int ) {
 		if n > 0 {
 			print( "plus" )
@@ -63,7 +63,7 @@ object $bog_wire_demo {
 If without else
 ================================================================================
 
-object $bog_wire_demo {
+object $wire_demo {
 	action check() {
 		if ready && !done { done( true ) }
 	}
@@ -94,7 +94,7 @@ Ternary instruction is an error
 :error
 ================================================================================
 
-object $bog_wire_demo {
+object $wire_demo {
 	action place() {
 		known ? order( id ) : none
 	}
@@ -106,7 +106,7 @@ object $bog_wire_demo {
 Ternary expression in arguments
 ================================================================================
 
-object $bog_wire_demo {
+object $wire_demo {
 	action place() {
 		print( known ? "yes" : "no" )
 	}
@@ -135,10 +135,10 @@ object $bog_wire_demo {
 If condition ends before brace
 ================================================================================
 
-object $bog_wire_demo {
+object $wire_demo {
 	action place() {
-		if x == $bog_wire_demo_rec { print( "rec" ) }
-		if ( a == $bog_wire_demo_item{ f: 1 } ) { print( "item" ) }
+		if x == $wire_demo_rec { print( "rec" ) }
+		if ( a == $wire_demo_item{ f: 1 } ) { print( "item" ) }
 	}
 }
 

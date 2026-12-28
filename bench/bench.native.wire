@@ -1,7 +1,7 @@
-object $bog_wire_bench_app {
+object $wire_bench_app {
 
 	solid shop() {
-		return $bog_wire_bench_orders()
+		return $wire_bench_orders()
 	}
 
 	solid seen( next?: int ) {

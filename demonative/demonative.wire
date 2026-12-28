@@ -1,11 +1,11 @@
-object $bog_wire_demonative {
+object $wire_demonative {
 
 	solid sheet() {
-		return $bog_wire_demonative_sheet()
+		return $wire_demonative_sheet()
 	}
 
 	command( line: text ) {
-		return $bog_wire_demonative_command {
+		return $wire_demonative_command {
 			source <= line
 		}
 	}

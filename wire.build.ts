@@ -1,4 +1,4 @@
 namespace $ {
-	$bog_wire_source
-	$bog_wire_bundle
+	$wire_source
+	$wire_bundle
 }

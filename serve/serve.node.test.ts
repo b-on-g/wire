@@ -1,6 +1,6 @@
 namespace $ {
 
-	const root = 'bog/wire/serve'
+	const root = 'wire/serve'
 
 	function free_port() {
 		const run = $node.child_process.spawnSync( 'node', [ '-e', 'const s=require("net").createServer().listen(0,()=>{console.log(s.address().port);s.close()})' ], { encoding: 'utf8' } )
@@ -34,7 +34,7 @@ namespace $ {
 	$mol_test({
 
 		'native server is built'() {
-			$mol_assert_equal( $bog_wire_cli([ 'build', root ]), 0 )
+			$mol_assert_equal( $wire_cli([ 'build', root ]), 0 )
 		},
 
 		'orders change free balance over http'() {

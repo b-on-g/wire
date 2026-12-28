@@ -1,6 +1,6 @@
 namespace $ {
 
-	const root = 'bog/wire/self/check'
+	const root = 'wire/self/check'
 
 	function folder( path: string ) {
 		return $node.fs.existsSync( path ) && $node.fs.statSync( path ).isDirectory()
@@ -44,8 +44,8 @@ namespace $ {
 	}
 
 	function expected( paths: string[] ) {
-		const modules = paths.map( path => $bog_wire_parse( $node.fs.readFileSync( path, 'utf8' ), path ) )
-		const check = new $bog_wire_check( modules )
+		const modules = paths.map( path => $wire_parse( $node.fs.readFileSync( path, 'utf8' ), path ) )
+		const check = new $wire_check( modules )
 		return check.errors.map( error => `${ error.span.uri }:${ error.span.row }:${ error.span.col } ${ error.reason }` )
 	}
 
@@ -73,11 +73,11 @@ namespace $ {
 	$mol_test({
 
 		'native checker is built'() {
-			$mol_assert_equal( $bog_wire_cli([ 'build', root ]), 0 )
+			$mol_assert_equal( $wire_cli([ 'build', root ]), 0 )
 		},
 
 		'all packs check clean like ts checker'() {
-			const all = packs( 'bog/wire' )
+			const all = packs( 'wire' )
 			$mol_assert_equal( all.length > 20, true )
 			for( const pack of all ) {
 				const paths = program( pack )
@@ -87,69 +87,69 @@ namespace $ {
 		},
 
 		'cases of ts checker match'() {
-			const names = Object.keys( $bog_wire_check_cases )
+			const names = Object.keys( $wire_check_cases )
 			$mol_assert_equal( names.length > 20, true )
-			names.forEach( ( name, index ) => compare( `case${ index }`, [ $bog_wire_check_cases[ name ] ] ) )
+			names.forEach( ( name, index ) => compare( `case${ index }`, [ $wire_check_cases[ name ] ] ) )
 		},
 
 		'field names are not reads of own members in fold step'() {
 			$mol_assert_equal( compare( 'purity', [ [
-				'type $bog_wire_check_r { value: int }',
-				'object $bog_wire_check_x {',
+				'type $wire_check_r { value: int }',
+				'object $wire_check_x {',
 				'	value() { return 1 }',
-				'	step( acc: int, r: $bog_wire_check_r ) { return acc + r.value }',
-				'	total( rs: list $bog_wire_check_r ) { return rs.fold( step, 0 ) }',
+				'	step( acc: int, r: $wire_check_r ) { return acc + r.value }',
+				'	total( rs: list $wire_check_r ) { return rs.fold( step, 0 ) }',
 				'}',
 			] ] ), [] )
 		},
 
 		'declaration errors match ts checker'() {
 			sample( 'records', [
-				'type $bog_wire_check_node {',
-				'	kids: list $bog_wire_check_node',
-				'	next: $bog_wire_check_node?',
-				'	named: dict text $bog_wire_check_node',
+				'type $wire_check_node {',
+				'	kids: list $wire_check_node',
+				'	next: $wire_check_node?',
+				'	named: dict text $wire_check_node',
 				'}',
-				'type $bog_wire_check_loop { self: $bog_wire_check_loop }',
-				'type $bog_wire_check_a { b: $bog_wire_check_b }',
-				'type $bog_wire_check_b { a: $bog_wire_check_a, kids: list $bog_wire_check_b }',
+				'type $wire_check_loop { self: $wire_check_loop }',
+				'type $wire_check_a { b: $wire_check_b }',
+				'type $wire_check_b { a: $wire_check_a, kids: list $wire_check_b }',
 			] )
 			sample( 'duplicates', [
-				'object $bog_wire_check_x {',
+				'object $wire_check_x {',
 				'	a() { return 1 }',
 				'	a() { return 2 }',
 				'}',
-				'object $bog_wire_check_x {}',
+				'object $wire_check_x {}',
 			] )
 			sample( 'fields', [
-				'type $bog_wire_check_r {',
+				'type $wire_check_r {',
 				'	a: int',
 				'	a: text',
-				'	b: list $bog_wire_check_missing?',
-				'	c: dict float $bog_wire_check_gone',
-				'	d: dict $bog_wire_check_nope int',
+				'	b: list $wire_check_missing?',
+				'	c: dict float $wire_check_gone',
+				'	d: dict $wire_check_nope int',
 				'}',
 			] )
 			sample( 'params', [
-				'object $bog_wire_check_x {',
-				'	p: $bog_wire_check_none',
+				'object $wire_check_x {',
+				'	p: $wire_check_none',
 				'	q: dict bool int',
-				'	m( a: int, a: text, b: list $bog_wire_check_none ): $bog_wire_check_z { return 1 }',
-				'	action act( n: $bog_wire_check_w, n: int ) {',
+				'	m( a: int, a: text, b: list $wire_check_none ): $wire_check_z { return 1 }',
+				'	action act( n: $wire_check_w, n: int ) {',
 				'	}',
 				'}',
 			] )
 			sample( 'files', [
-				'type $bog_wire_check_a { x: int }',
+				'type $wire_check_a { x: int }',
 			], [
-				'object $bog_wire_check_b {}',
-				'type $bog_wire_check_a { y: $bog_wire_check_c }',
+				'object $wire_check_b {}',
+				'type $wire_check_a { y: $wire_check_c }',
 			] )
 		},
 
 		'expression errors match ts checker'() {
 			sample( 'operands', [
-				'object $bog_wire_check_x {',
+				'object $wire_check_x {',
 				'	a() { return 1 + "x" }',
 				'	b() { return 1 ?? 2 }',
 				'	c() { return 1.5 * 2 }',
@@ -167,11 +167,11 @@ namespace $ {
 				'}',
 			] )
 			sample( 'names', [
-				'object $bog_wire_check_x {',
+				'object $wire_check_x {',
 				'	a() { return missing + 1 }',
-				'	b() { return $bog_wire_check_y() }',
-				'	c: $bog_wire_check_z',
-				'	d() { return $bog_wire_check_x }',
+				'	b() { return $wire_check_y() }',
+				'	c: $wire_check_z',
+				'	d() { return $wire_check_x }',
 				'	e() { return self }',
 				'	f( p: int ) { return p + q }',
 				'	action g() {',
@@ -183,25 +183,25 @@ namespace $ {
 				'}',
 			] )
 			sample( 'maybe', [
-				'object $bog_wire_check_item {',
+				'object $wire_check_item {',
 				'	sku: text',
 				'	label() { return "#{sku}" }',
 				'}',
-				'object $bog_wire_check_x {',
-				'	solid found( next?: $bog_wire_check_item ) { return next }',
+				'object $wire_check_x {',
+				'	solid found( next?: $wire_check_item ) { return next }',
 				'	bad() { return found.sku }',
 				'	good(): text { return found?.sku ?? "" }',
 				'	never() { return good?.size }',
 				'	label(): text { return found?.label ?? 1 }',
-				'	other(): $bog_wire_check_item? { return none }',
+				'	other(): $wire_check_item? { return none }',
 				'	method() { return other?.keyed }',
 				'	keyed( n: int ) { return n }',
 				'}',
 			] )
 			sample( 'fields', [
-				'type $bog_wire_check_r { a: int, b: list text }',
-				'object $bog_wire_check_x {',
-				'	r: $bog_wire_check_r',
+				'type $wire_check_r { a: int, b: list text }',
+				'object $wire_check_x {',
+				'	r: $wire_check_r',
 				'	d: dict text int',
 				'	a() { return r.a + r.c }',
 				'	b() { return r.b.sum }',
@@ -213,11 +213,11 @@ namespace $ {
 				'	i() { return [ 1.5 ].sum + [].sum }',
 				'	j() { return self.zz }',
 				'	k(): text { return 1 }',
-				'	l(): $bog_wire_check_r { return r }',
+				'	l(): $wire_check_r { return r }',
 				'}',
 			] )
 			sample( 'literals', [
-				'object $bog_wire_check_x {',
+				'object $wire_check_x {',
 				'	a() { return [ 1, "a", 2 ] }',
 				'	b() { return [ 1, none, 2 ] }',
 				'	c() { return [ ... [ 1 ], ... [ "a" ], ... "x" ] }',
@@ -231,7 +231,7 @@ namespace $ {
 				'}',
 			] )
 			sample( 'cycles', [
-				'object $bog_wire_check_x {',
+				'object $wire_check_x {',
 				'	a() { return b + 1 }',
 				'	b() { return a }',
 				'	d(): int { return e }',
@@ -241,17 +241,17 @@ namespace $ {
 				'	h() { return [ f ] }',
 				'	i() { return i }',
 				'}',
-				'object $bog_wire_check_y {',
-				'	other: $bog_wire_check_z',
+				'object $wire_check_y {',
+				'	other: $wire_check_z',
 				'	p() { return other.q }',
 				'}',
-				'object $bog_wire_check_z {',
-				'	owner: $bog_wire_check_y',
+				'object $wire_check_z {',
+				'	owner: $wire_check_y',
 				'	q() { return owner.p }',
 				'}',
 			] )
 			sample( 'declared', [
-				'object $bog_wire_check_x {',
+				'object $wire_check_x {',
 				'	a(): text { return 1 }',
 				'	b(): int? { return none }',
 				'	c(): list int { return [] }',
