@@ -202,6 +202,7 @@ wire_val wire_request_path( int64_t index );
 wire_val wire_request_body( int64_t index );
 bool wire_serve( int64_t port );
 bool wire_respond( int64_t index, int64_t status, wire_val body );
+bool wire_publish( wire_val path, wire_val body );
 
 wire_val wire_text_lit( const char* bytes, int64_t len );
 wire_val wire_text_cat( wire_val left, wire_val right );

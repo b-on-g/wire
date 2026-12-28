@@ -598,7 +598,7 @@ namespace $ {
 				return out
 			}
 
-			if( ref.kind === 'write' || ref.kind === 'exec' || ref.kind === 'serve' || ref.kind === 'exit' || ref.kind === 'respond' ) {
+			if( ref.kind === 'write' || ref.kind === 'exec' || ref.kind === 'serve' || ref.kind === 'exit' || ref.kind === 'respond' || ref.kind === 'publish' ) {
 				const args = expr.args.map( ( arg, index ) => this.expr( arg, ctx ) + ( ref.kind === 'serve' || ref.kind === 'exit' || ref.kind === 'respond' && index < 2 ? '.i' : '' ) )
 				const field = ref.kind === 'exec' ? 'i' : 'b'
 				push( `wire_val ${ out };` )

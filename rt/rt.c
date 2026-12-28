@@ -10,13 +10,20 @@
 #else
 #include <arpa/inet.h>
 #include <dirent.h>
+#include <fcntl.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <poll.h>
+#include <pthread.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <strings.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/eventfd.h>
+#endif
 #endif
 
 #include <stdio.h>
@@ -46,13 +53,15 @@ static void* grow( void* data, size_t size ) {
 
 enum { POOL_STEP = 16, POOL_MAX = 512, POOL_CHUNK = 1 << 18 };
 
-static struct {
+typedef struct {
 	void* free[ POOL_MAX / POOL_STEP + 1 ];
 	char* chunk;
 	size_t left;
-} pool;
+} wire_slab;
 
-void* wire_pool_alloc( size_t size ) {
+static wire_slab pool;
+
+static void* slab_alloc( wire_slab* slab, size_t size ) {
 	if( size > POOL_MAX ) {
 		void* block = malloc( size );
 		if( !block ) fail( "out of memory" );
@@ -60,33 +69,41 @@ void* wire_pool_alloc( size_t size ) {
 	}
 
 	size_t index = ( size + POOL_STEP - 1 ) / POOL_STEP;
-	void* block = pool.free[ index ];
+	void* block = slab->free[ index ];
 	if( block ) {
-		pool.free[ index ] = *( void** ) block;
+		slab->free[ index ] = *( void** ) block;
 		return block;
 	}
 
 	size_t bytes = index * POOL_STEP;
-	if( pool.left < bytes ) {
-		pool.chunk = malloc( POOL_CHUNK );
-		if( !pool.chunk ) fail( "out of memory" );
-		pool.left = POOL_CHUNK;
+	if( slab->left < bytes ) {
+		slab->chunk = malloc( POOL_CHUNK );
+		if( !slab->chunk ) fail( "out of memory" );
+		slab->left = POOL_CHUNK;
 	}
-	block = pool.chunk;
-	pool.chunk += bytes;
-	pool.left -= bytes;
+	block = slab->chunk;
+	slab->chunk += bytes;
+	slab->left -= bytes;
 	return block;
 }
 
-void wire_pool_free( void* block, size_t size ) {
+static void slab_free( wire_slab* slab, void* block, size_t size ) {
 	if( !block ) return;
 	if( size > POOL_MAX ) {
 		free( block );
 		return;
 	}
 	size_t index = ( size + POOL_STEP - 1 ) / POOL_STEP;
-	*( void** ) block = pool.free[ index ];
-	pool.free[ index ] = block;
+	*( void** ) block = slab->free[ index ];
+	slab->free[ index ] = block;
+}
+
+void* wire_pool_alloc( size_t size ) {
+	return slab_alloc( &pool, size );
+}
+
+void wire_pool_free( void* block, size_t size ) {
+	slab_free( &pool, block, size );
 }
 
 static void* pool_grow( void* block, size_t old, size_t size ) {
@@ -2022,52 +2039,189 @@ static void stdin_pull( void ) {
 
 #ifndef _WIN32
 
+typedef struct wire_hop {
+	_Atomic( struct wire_hop* ) next;
+} wire_hop;
+
+typedef struct {
+	_Atomic( wire_hop* ) tail;
+	wire_hop* head;
+	wire_hop stub;
+} wire_queue;
+
+static void queue_init( wire_queue* queue ) {
+	atomic_init( &queue->stub.next, NULL );
+	atomic_init( &queue->tail, &queue->stub );
+	queue->head = &queue->stub;
+}
+
+static void queue_push( wire_queue* queue, wire_hop* item ) {
+	atomic_store_explicit( &item->next, NULL, memory_order_relaxed );
+	wire_hop* prev = atomic_exchange( &queue->tail, item );
+	atomic_store_explicit( &prev->next, item, memory_order_release );
+}
+
+static bool queue_busy( wire_queue* queue ) {
+	return queue->head != &queue->stub || atomic_load( &queue->tail ) != &queue->stub;
+}
+
+static wire_hop* queue_pop( wire_queue* queue ) {
+	wire_hop* head = queue->head;
+	wire_hop* next = atomic_load_explicit( &head->next, memory_order_acquire );
+
+	if( head == &queue->stub ) {
+		if( !next ) return NULL;
+		queue->head = next;
+		head = next;
+		next = atomic_load_explicit( &next->next, memory_order_acquire );
+	}
+
+	if( next ) {
+		queue->head = next;
+		return head;
+	}
+
+	if( head != atomic_load( &queue->tail ) ) return NULL;
+
+	queue_push( queue, &queue->stub );
+	next = atomic_load_explicit( &head->next, memory_order_acquire );
+	if( !next ) return NULL;
+
+	queue->head = next;
+	return head;
+}
+
+typedef struct {
+	int read;
+	int write;
+	atomic_bool armed;
+} wire_wake;
+
+static void fd_nonblock( int fd ) {
+	fcntl( fd, F_SETFL, fcntl( fd, F_GETFL ) | O_NONBLOCK );
+	fcntl( fd, F_SETFD, FD_CLOEXEC );
+}
+
+static void wake_init( wire_wake* wake ) {
+	atomic_init( &wake->armed, false );
+
+#ifdef __linux__
+	wake->read = wake->write = eventfd( 0, EFD_NONBLOCK | EFD_CLOEXEC );
+	if( wake->read < 0 ) fail( "can't create eventfd" );
+#else
+	int fds[ 2 ];
+	if( pipe( fds ) ) fail( "can't create pipe" );
+	fd_nonblock( fds[ 0 ] );
+	fd_nonblock( fds[ 1 ] );
+	wake->read = fds[ 0 ];
+	wake->write = fds[ 1 ];
+#endif
+}
+
+static void wake_kick( wire_wake* wake ) {
+	uint64_t one = 1;
+	ssize_t put = write( wake->write, &one, sizeof one );
+	( void ) put;
+}
+
+static void wake_signal( wire_wake* wake ) {
+	if( atomic_exchange( &wake->armed, false ) ) wake_kick( wake );
+}
+
+static void wake_drain( wire_wake* wake ) {
+	uint64_t sink[ 8 ];
+	while( read( wake->read, sink, sizeof sink ) > 0 ) {}
+}
+
+static void wake_close( wire_wake* wake ) {
+	close( wake->read );
+	if( wake->write != wake->read ) close( wake->write );
+}
+
+typedef struct wire_worker wire_worker;
+
 typedef struct {
 	int fd;
-	char* data;
-	size_t len;
-	size_t cap;
+	bool busy;
+	bool done;
+	char* in;
+	size_t in_len;
+	size_t in_cap;
+	char* out;
+	size_t out_len;
+	size_t out_pos;
+	size_t out_cap;
 } wire_conn;
 
 typedef struct {
-	int fd;
-	char* method;
-	char* path;
-	char* body;
+	wire_hop link;
+	wire_worker* worker;
+	wire_conn* conn;
+	char* out;
+	size_t out_len;
+	size_t size;
+	size_t method_len;
+	size_t path_len;
 	size_t body_len;
-	bool answered;
-} wire_req;
+	bool keep;
+	char bytes[];
+} wire_msg;
+
+struct wire_worker {
+	pthread_t thread;
+	wire_wake wake;
+	wire_queue outbox;
+	_Atomic uint64_t epoch;
+	bool dirty;
+	wire_slab slab;
+	wire_conn** conns;
+	int conns_len;
+	int conns_cap;
+	struct pollfd* fds;
+	int fds_cap;
+};
+
+typedef struct wire_snap {
+	struct wire_snap* retired;
+	uint64_t epoch;
+	int64_t len;
+	wire_val items[];
+} wire_snap;
 
 static struct {
 	int listener;
-	wire_conn* conns;
-	int conns_len;
-	wire_req* reqs;
+	wire_msg** reqs;
+	int64_t reqs_base;
 	int64_t reqs_len;
 	int64_t reqs_cap;
 	wire_ids waiters;
 	wire_obj* obj;
-} net = { -1 };
+	wire_wake wake;
+	wire_queue inbox;
+	wire_worker* workers;
+	int workers_len;
+	atomic_bool stop;
+	_Atomic( wire_snap* ) snap;
+	_Atomic uint64_t epoch;
+	wire_snap* retired;
+} net = { .listener = -1 };
 
-static char* dup_n( const char* from, size_t len ) {
-	char* to = grow( NULL, len + 1 );
-	memcpy( to, from, len );
-	to[ len ] = 0;
-	return to;
+static wire_msg* net_req( int64_t index ) {
+	return index < net.reqs_base ? NULL : net.reqs[ index - net.reqs_base ];
 }
 
 static void net_read( const wire_val* keys, int field, wire_val* out ) {
 	int64_t index = keys[ 0 ].i;
+	wire_msg* msg = index >= 0 && index < net.reqs_base + net.reqs_len ? net_req( index ) : NULL;
 
-	if( index >= 0 && index < net.reqs_len ) {
-		wire_req* req = &net.reqs[ index ];
-		const char* bytes = field == 0 ? req->method : field == 1 ? req->path : req->body;
-		size_t len = field == 2 ? req->body_len : strlen( bytes );
-		*out = wire_some_new( &maybe_text_type, text_temp( bytes, len ) );
+	if( msg ) {
+		size_t from = field == 0 ? 0 : field == 1 ? msg->method_len : msg->method_len + msg->path_len;
+		size_t len = field == 0 ? msg->method_len : field == 1 ? msg->path_len : msg->body_len;
+		*out = wire_some_new( &maybe_text_type, text_temp( msg->bytes + from, len ) );
 		return;
 	}
 
-	if( index < 0 || net.listener < 0 ) {
+	if( index < 0 || index < net.reqs_base + net.reqs_len || net.listener < 0 ) {
 		*out = ( wire_val ){ .box = NULL };
 		return;
 	}
@@ -2118,107 +2272,380 @@ wire_val wire_request_body( int64_t index ) {
 	return net_value( &net_body_member, index );
 }
 
-static void net_drop( int at ) {
-	close( net.conns[ at ].fd );
-	free( net.conns[ at ].data );
-	net.conns[ at ] = net.conns[ --net.conns_len ];
-}
-
 static const char* net_find( const char* data, size_t len, const char* part ) {
 	size_t size = strlen( part );
 	for( size_t i = 0; i + size <= len; ++i ) if( !memcmp( data + i, part, size ) ) return data + i;
 	return NULL;
 }
 
-static bool net_complete( wire_conn* conn ) {
-	const char* end = net_find( conn->data, conn->len, "\r\n\r\n" );
-	if( !end ) return false;
-
-	size_t head = end - conn->data;
-	size_t size = 0;
-	const char* line = net_find( conn->data, head, "\r\n" );
-
-	while( line && line < end ) {
-		line += 2;
-		if( line + 15 <= conn->data + head + 2 && !strncasecmp( line, "content-length:", 15 ) ) size = strtoul( line + 15, NULL, 10 );
-		line = net_find( line, end - line, "\r\n" );
-	}
-
-	if( conn->len < head + 4 + size ) return false;
-
-	const char* space = memchr( conn->data, ' ', head );
-	const char* rest = space ? space + 1 : conn->data + head;
-	const char* stop = memchr( rest, ' ', conn->data + head - rest );
-	const char* eol = net_find( conn->data, head, "\r\n" );
-	if( !stop || ( eol && stop > eol ) ) stop = eol ? eol : conn->data + head;
-
-	if( net.reqs_len == net.reqs_cap ) {
-		net.reqs_cap = net.reqs_cap * 2 + 16;
-		net.reqs = grow( net.reqs, sizeof( wire_req ) * net.reqs_cap );
-	}
-
-	wire_req* req = &net.reqs[ net.reqs_len++ ];
-	req->fd = conn->fd;
-	req->method = dup_n( conn->data, space ? space - conn->data : 0 );
-	req->path = dup_n( rest, stop - rest );
-	req->body = dup_n( conn->data + head + 4, size );
-	req->body_len = size;
-	req->answered = false;
-	return true;
+static bool net_has( const char* data, size_t len, const char* word ) {
+	size_t size = strlen( word );
+	for( size_t i = 0; i + size <= len; ++i ) if( !strncasecmp( data + i, word, size ) ) return true;
+	return false;
 }
 
-static bool net_pump( bool with_stdin, bool* stdin_ready ) {
-	int count = 2 + net.conns_len;
-	struct pollfd* fds = grow( NULL, sizeof( struct pollfd ) * count );
-	fds[ 0 ].fd = net.listener;
-	fds[ 0 ].events = POLLIN;
-	fds[ 1 ].fd = with_stdin ? 0 : -1;
-	fds[ 1 ].events = POLLIN;
-	for( int i = 0; i < net.conns_len; ++i ) {
-		fds[ i + 2 ].fd = net.conns[ i ].fd;
-		fds[ i + 2 ].events = POLLIN;
-	}
+typedef struct {
+	const char* method;
+	size_t method_len;
+	const char* path;
+	size_t path_len;
+	const char* body;
+	size_t body_len;
+	bool keep;
+} wire_head;
 
-	int ready = poll( fds, count, -1 );
-	bool news = false;
-	if( ready < 0 ) {
-		free( fds );
-		return false;
-	}
+static size_t net_parse( const char* data, size_t len, wire_head* head ) {
+	const char* end = net_find( data, len, "\r\n\r\n" );
+	if( !end ) return 0;
 
-	if( fds[ 1 ].revents ) *stdin_ready = true;
+	size_t top = end - data;
+	const char* eol = net_find( data, top, "\r\n" );
+	const char* first = eol ? eol : end;
+	size_t size = 0;
+	bool close = false;
+	bool alive = false;
 
-	int known = net.conns_len;
-	for( int i = known - 1; i >= 0; --i ) {
-		if( !fds[ i + 2 ].revents ) continue;
-		wire_conn* conn = &net.conns[ i ];
-		if( conn->len + 4096 > conn->cap ) {
-			conn->cap = conn->cap * 2 + 4096;
-			conn->data = grow( conn->data, conn->cap );
+	for( const char* line = eol; line && line < end; ) {
+		line += 2;
+		const char* next = net_find( line, end - line, "\r\n" );
+		size_t span = ( next ? next : end ) - line;
+		if( span >= 15 && !strncasecmp( line, "content-length:", 15 ) ) size = strtoul( line + 15, NULL, 10 );
+		if( span >= 11 && !strncasecmp( line, "connection:", 11 ) ) {
+			close = close || net_has( line + 11, span - 11, "close" );
+			alive = alive || net_has( line + 11, span - 11, "keep-alive" );
 		}
-		ssize_t got = recv( conn->fd, conn->data + conn->len, conn->cap - conn->len, 0 );
-		if( got <= 0 ) {
-			net_drop( i );
+		line = next;
+	}
+
+	if( len < top + 4 + size ) return 0;
+
+	const char* space = memchr( data, ' ', first - data );
+	const char* rest = space ? space + 1 : first;
+	const char* stop = memchr( rest, ' ', first - rest );
+
+	head->method = data;
+	head->method_len = space ? space - data : 0;
+	head->path = rest;
+	head->path_len = ( stop ? stop : first ) - rest;
+	head->body = end + 4;
+	head->body_len = size;
+	head->keep = stop && first - stop >= 9 && !memcmp( stop + 1, "HTTP/1.1", 8 ) ? !close : alive;
+
+	return top + 4 + size;
+}
+
+static int net_head( char* head, size_t cap, int64_t status, int64_t len, bool keep ) {
+	const char* reason = status == 200 ? "OK" : status == 201 ? "Created" : status == 400 ? "Bad Request" : status == 404 ? "Not Found" : status == 405 ? "Method Not Allowed" : status == 500 ? "Internal Server Error" : "Status";
+	return snprintf( head, cap, "HTTP/1.1 %d %s\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: %lld\r\nConnection: %s\r\n\r\n", ( int ) status, reason, ( long long ) len, keep ? "keep-alive" : "close" );
+}
+
+static void conn_put( wire_conn* conn, const char* bytes, size_t len ) {
+	if( conn->out_len + len > conn->out_cap ) {
+		conn->out_cap = ( conn->out_len + len ) * 2 + 1024;
+		conn->out = grow( conn->out, conn->out_cap );
+	}
+	memcpy( conn->out + conn->out_len, bytes, len );
+	conn->out_len += len;
+}
+
+static void conn_flush( wire_conn* conn ) {
+	while( conn->out_pos < conn->out_len ) {
+		ssize_t put = send( conn->fd, conn->out + conn->out_pos, conn->out_len - conn->out_pos, 0 );
+		if( put > 0 ) {
+			conn->out_pos += put;
 			continue;
 		}
-		conn->len += got;
-		if( net_complete( conn ) ) {
-			free( conn->data );
-			net.conns[ i ] = net.conns[ --net.conns_len ];
-			news = true;
+		if( put < 0 && errno == EINTR ) continue;
+		if( put < 0 && ( errno == EAGAIN || errno == EWOULDBLOCK ) ) return;
+		close( conn->fd );
+		conn->fd = -1;
+		return;
+	}
+	conn->out_pos = conn->out_len = 0;
+}
+
+static wire_snap* snap_enter( wire_worker* worker ) {
+	atomic_store( &worker->epoch, atomic_load( &net.epoch ) + 1 );
+	return atomic_load( &net.snap );
+}
+
+static void snap_leave( wire_worker* worker ) {
+	atomic_store_explicit( &worker->epoch, 0, memory_order_release );
+}
+
+static bool net_cached( wire_worker* worker, wire_conn* conn, const wire_head* head ) {
+	if( head->method_len != 3 || memcmp( head->method, "GET", 3 ) ) return false;
+
+	bool found = false;
+	wire_snap* snap = snap_enter( worker );
+
+	for( int64_t i = 0; snap && i < snap->len && !found; ++i ) {
+		wire_text* path = ( wire_text* ) snap->items[ i * 2 ].box;
+		if( ( size_t ) path->len != head->path_len || memcmp( path->bytes, head->path, head->path_len ) ) continue;
+		wire_text* body = ( wire_text* ) snap->items[ i * 2 + 1 ].box;
+		char top[ 256 ];
+		int size = net_head( top, sizeof top, 200, body->len, head->keep );
+		conn_put( conn, top, size );
+		conn_put( conn, body->bytes, body->len );
+		found = true;
+	}
+
+	snap_leave( worker );
+
+	if( found && !head->keep ) conn->done = true;
+	return found;
+}
+
+static void net_submit( wire_worker* worker, wire_conn* conn, const wire_head* head ) {
+	size_t size = sizeof( wire_msg ) + head->method_len + head->path_len + head->body_len;
+	wire_msg* msg = slab_alloc( &worker->slab, size );
+
+	msg->worker = worker;
+	msg->conn = conn;
+	msg->out = NULL;
+	msg->out_len = 0;
+	msg->size = size;
+	msg->method_len = head->method_len;
+	msg->path_len = head->path_len;
+	msg->body_len = head->body_len;
+	msg->keep = head->keep;
+	memcpy( msg->bytes, head->method, head->method_len );
+	memcpy( msg->bytes + head->method_len, head->path, head->path_len );
+	memcpy( msg->bytes + head->method_len + head->path_len, head->body, head->body_len );
+
+	conn->busy = true;
+	queue_push( &net.inbox, &msg->link );
+	wake_signal( &net.wake );
+}
+
+static void conn_feed( wire_worker* worker, wire_conn* conn ) {
+	while( !conn->busy && !conn->done && conn->fd >= 0 ) {
+		wire_head head;
+		size_t used = net_parse( conn->in, conn->in_len, &head );
+		if( !used ) return;
+		if( !net_cached( worker, conn, &head ) ) net_submit( worker, conn, &head );
+		memmove( conn->in, conn->in + used, conn->in_len - used );
+		conn->in_len -= used;
+	}
+}
+
+static void conn_read( wire_worker* worker, wire_conn* conn ) {
+	if( conn->in_cap - conn->in_len < 4096 ) {
+		conn->in_cap = conn->in_cap * 2 + 4096;
+		conn->in = grow( conn->in, conn->in_cap );
+	}
+
+	ssize_t got = recv( conn->fd, conn->in + conn->in_len, conn->in_cap - conn->in_len, 0 );
+	if( got < 0 && ( errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR ) ) return;
+	if( got <= 0 ) {
+		conn->done = true;
+		if( got < 0 ) conn->out_pos = conn->out_len = 0;
+		return;
+	}
+
+	conn->in_len += got;
+	conn_feed( worker, conn );
+}
+
+static void conn_free( wire_worker* worker, wire_conn* conn ) {
+	if( conn->fd >= 0 ) close( conn->fd );
+	free( conn->in );
+	free( conn->out );
+	slab_free( &worker->slab, conn, sizeof( wire_conn ) );
+}
+
+static void worker_accept( wire_worker* worker ) {
+	int fd = accept( net.listener, NULL, NULL );
+	if( fd < 0 ) return;
+
+	fd_nonblock( fd );
+	int on = 1;
+	setsockopt( fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof on );
+#ifdef SO_NOSIGPIPE
+	setsockopt( fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on );
+#endif
+
+	wire_conn* conn = slab_alloc( &worker->slab, sizeof( wire_conn ) );
+	*conn = ( wire_conn ){ .fd = fd };
+
+	if( worker->conns_len == worker->conns_cap ) {
+		worker->conns_cap = worker->conns_cap * 2 + 16;
+		worker->conns = grow( worker->conns, sizeof( wire_conn* ) * worker->conns_cap );
+	}
+	worker->conns[ worker->conns_len++ ] = conn;
+}
+
+static void worker_answers( wire_worker* worker ) {
+	wire_hop* link;
+	while( ( link = queue_pop( &worker->outbox ) ) ) {
+		wire_msg* msg = ( wire_msg* ) link;
+		wire_conn* conn = msg->conn;
+		conn->busy = false;
+		if( conn->fd >= 0 ) {
+			conn_put( conn, msg->out, msg->out_len );
+			if( !msg->keep ) conn->done = true;
+			conn_feed( worker, conn );
+		}
+		free( msg->out );
+		slab_free( &worker->slab, msg, msg->size );
+	}
+}
+
+static void worker_sweep( wire_worker* worker ) {
+	for( int i = worker->conns_len - 1; i >= 0; --i ) {
+		wire_conn* conn = worker->conns[ i ];
+		if( conn->fd >= 0 && conn->out_pos < conn->out_len ) conn_flush( conn );
+		if( conn->busy ) continue;
+		if( conn->fd >= 0 && !( conn->done && conn->out_pos == conn->out_len ) ) continue;
+		conn_free( worker, conn );
+		worker->conns[ i ] = worker->conns[ --worker->conns_len ];
+	}
+}
+
+static void* worker_main( void* arg ) {
+	wire_worker* worker = arg;
+
+	while( !atomic_load( &net.stop ) ) {
+		worker_answers( worker );
+		worker_sweep( worker );
+
+		int count = 2 + worker->conns_len;
+		if( count > worker->fds_cap ) {
+			worker->fds_cap = count * 2;
+			worker->fds = grow( worker->fds, sizeof( struct pollfd ) * worker->fds_cap );
+		}
+
+		struct pollfd* fds = worker->fds;
+		fds[ 0 ] = ( struct pollfd ){ worker->wake.read, POLLIN, 0 };
+		fds[ 1 ] = ( struct pollfd ){ net.listener, POLLIN, 0 };
+		for( int i = 0; i < worker->conns_len; ++i ) {
+			wire_conn* conn = worker->conns[ i ];
+			short events = ( !conn->busy && !conn->done ? POLLIN : 0 ) | ( conn->out_pos < conn->out_len ? POLLOUT : 0 );
+			fds[ i + 2 ] = ( struct pollfd ){ events && conn->fd >= 0 ? conn->fd : -1, events, 0 };
+		}
+
+		atomic_store( &worker->wake.armed, true );
+		int ready = poll( fds, count, queue_busy( &worker->outbox ) ? 0 : -1 );
+		atomic_store( &worker->wake.armed, false );
+		if( ready <= 0 ) continue;
+
+		if( fds[ 0 ].revents ) wake_drain( &worker->wake );
+		if( fds[ 1 ].revents & POLLIN ) worker_accept( worker );
+
+		for( int i = 0; i < count - 2; ++i ) {
+			wire_conn* conn = worker->conns[ i ];
+			if( !fds[ i + 2 ].revents || conn->fd < 0 ) continue;
+			if( fds[ i + 2 ].revents & ( POLLIN | POLLHUP | POLLERR ) && !conn->busy && !conn->done ) conn_read( worker, conn );
+			if( conn->fd >= 0 && conn->out_pos < conn->out_len ) conn_flush( conn );
 		}
 	}
 
-	if( fds[ 0 ].revents & POLLIN ) {
-		int fd = accept( net.listener, NULL, NULL );
-		if( fd >= 0 ) {
-			net.conns = grow( net.conns, sizeof( wire_conn ) * ( net.conns_len + 1 ) );
-			net.conns[ net.conns_len++ ] = ( wire_conn ){ fd, NULL, 0, 0 };
-		}
+	worker_answers( worker );
+	for( int i = 0; i < worker->conns_len; ++i ) {
+		wire_conn* conn = worker->conns[ i ];
+		if( conn->fd >= 0 && conn->out_pos < conn->out_len ) conn_flush( conn );
+		conn_free( worker, conn );
+	}
+	free( worker->conns );
+	free( worker->fds );
+	return NULL;
+}
+
+static bool net_drain( void ) {
+	bool news = false;
+	wire_hop* link;
+
+	int64_t done = 0;
+	while( done < net.reqs_len && !net.reqs[ done ] ) ++done;
+	if( done >= 64 && done * 2 >= net.reqs_len ) {
+		memmove( net.reqs, net.reqs + done, sizeof( wire_msg* ) * ( net.reqs_len - done ) );
+		net.reqs_len -= done;
+		net.reqs_base += done;
 	}
 
-	free( fds );
+	while( ( link = queue_pop( &net.inbox ) ) ) {
+		if( net.reqs_len == net.reqs_cap ) {
+			net.reqs_cap = net.reqs_cap * 2 + 16;
+			net.reqs = grow( net.reqs, sizeof( wire_msg* ) * net.reqs_cap );
+		}
+		net.reqs[ net.reqs_len++ ] = ( wire_msg* ) link;
+		news = true;
+	}
+
 	return news;
+}
+
+static void net_flush( void ) {
+	for( int i = 0; i < net.workers_len; ++i ) {
+		wire_worker* worker = &net.workers[ i ];
+		if( !worker->dirty ) continue;
+		worker->dirty = false;
+		wake_signal( &worker->wake );
+	}
+}
+
+static size_t snap_size( int64_t len ) {
+	return sizeof( wire_snap ) + sizeof( wire_val ) * 2 * len;
+}
+
+static void snap_drop( wire_snap* snap ) {
+	for( int64_t i = 0; i < snap->len * 2; ++i ) wire_release( &text_type, snap->items[ i ] );
+	wire_pool_free( snap, snap_size( snap->len ) );
+}
+
+static void snap_reclaim( bool all ) {
+	uint64_t low = UINT64_MAX;
+	for( int i = 0; i < net.workers_len && !all; ++i ) {
+		uint64_t epoch = atomic_load( &net.workers[ i ].epoch );
+		if( epoch && epoch < low ) low = epoch;
+	}
+
+	wire_snap** at = &net.retired;
+	while( *at ) {
+		wire_snap* snap = *at;
+		if( !all && snap->epoch >= low ) {
+			at = &snap->retired;
+			continue;
+		}
+		*at = snap->retired;
+		snap_drop( snap );
+	}
+}
+
+bool wire_publish( wire_val path, wire_val body ) {
+	wire_snap* old = atomic_load_explicit( &net.snap, memory_order_relaxed );
+	wire_text* key = ( wire_text* ) path.box;
+	int64_t len = old ? old->len : 0;
+	int64_t at = len;
+
+	for( int64_t i = 0; i < len && at == len; ++i ) {
+		wire_text* known = ( wire_text* ) old->items[ i * 2 ].box;
+		if( known->len == key->len && !memcmp( known->bytes, key->bytes, key->len ) ) at = i;
+	}
+
+	int64_t size = at == len ? len + 1 : len;
+	wire_snap* snap = wire_pool_alloc( snap_size( size ) );
+	snap->retired = NULL;
+	snap->epoch = 0;
+	snap->len = size;
+
+	for( int64_t i = 0; i < size; ++i ) {
+		snap->items[ i * 2 ] = i == at ? path : old->items[ i * 2 ];
+		snap->items[ i * 2 + 1 ] = i == at ? body : old->items[ i * 2 + 1 ];
+		wire_retain( &text_type, snap->items[ i * 2 ] );
+		wire_retain( &text_type, snap->items[ i * 2 + 1 ] );
+	}
+
+	atomic_store( &net.snap, snap );
+
+	if( old ) {
+		old->epoch = atomic_fetch_add( &net.epoch, 1 ) + 1;
+		old->retired = net.retired;
+		net.retired = old;
+	}
+
+	snap_reclaim( false );
+	return true;
 }
 
 static bool net_active( void ) {
@@ -2226,8 +2653,23 @@ static bool net_active( void ) {
 }
 
 static bool net_step( void ) {
+	net_flush();
+	snap_reclaim( false );
+
 	bool stdin_ready = false;
-	bool news = net_pump( input.waiters.len > 0, &stdin_ready );
+	bool news = net_drain();
+
+	if( !news ) {
+		atomic_store( &net.wake.armed, true );
+		if( !queue_busy( &net.inbox ) ) {
+			struct pollfd fds[ 2 ] = { { net.wake.read, POLLIN, 0 }, { input.waiters.len > 0 ? 0 : -1, POLLIN, 0 } };
+			while( poll( fds, 2, -1 ) < 0 && errno == EINTR ) {}
+			stdin_ready = fds[ 1 ].revents != 0;
+		}
+		atomic_store( &net.wake.armed, false );
+		wake_drain( &net.wake );
+		news = net_drain();
+	}
 
 	if( stdin_ready ) stdin_pull();
 
@@ -2241,9 +2683,52 @@ static bool net_step( void ) {
 }
 
 static void net_done( void ) {
+	if( net.listener >= 0 ) {
+		net_flush();
+		atomic_store( &net.stop, true );
+		for( int i = 0; i < net.workers_len; ++i ) wake_kick( &net.workers[ i ].wake );
+		for( int i = 0; i < net.workers_len; ++i ) pthread_join( net.workers[ i ].thread, NULL );
+
+		net_drain();
+		for( int64_t i = 0; i < net.reqs_len; ++i ) {
+			wire_msg* msg = net.reqs[ i ];
+			if( msg ) slab_free( &msg->worker->slab, msg, msg->size );
+		}
+		net.reqs_base += net.reqs_len;
+		net.reqs_len = 0;
+
+		for( int i = 0; i < net.workers_len; ++i ) {
+			wire_worker* worker = &net.workers[ i ];
+			wire_hop* link;
+			while( ( link = queue_pop( &worker->outbox ) ) ) {
+				wire_msg* msg = ( wire_msg* ) link;
+				free( msg->out );
+				slab_free( &worker->slab, msg, msg->size );
+			}
+			wake_close( &worker->wake );
+		}
+
+		free( net.workers );
+		net.workers = NULL;
+		net.workers_len = 0;
+		wake_close( &net.wake );
+		close( net.listener );
+		net.listener = -1;
+	}
+
+	wire_snap* snap = atomic_exchange( &net.snap, NULL );
+	if( snap ) snap_drop( snap );
+	snap_reclaim( true );
+
 	if( !net.obj ) return;
 	wire_obj_destroy( net.obj );
 	net.obj = NULL;
+}
+
+static int net_threads( void ) {
+	const char* env = getenv( "WIRE_THREADS" );
+	long count = env ? strtol( env, NULL, 10 ) : sysconf( _SC_NPROCESSORS_ONLN );
+	return count < 1 ? 1 : count > 256 ? 256 : ( int ) count;
 }
 
 bool wire_serve( int64_t port ) {
@@ -2261,43 +2746,53 @@ bool wire_serve( int64_t port ) {
 	addr.sin_addr.s_addr = htonl( INADDR_ANY );
 	addr.sin_port = htons( ( uint16_t ) port );
 
-	if( bind( fd, ( struct sockaddr* ) &addr, sizeof addr ) < 0 || listen( fd, 64 ) < 0 ) {
+	if( bind( fd, ( struct sockaddr* ) &addr, sizeof addr ) < 0 || listen( fd, 1024 ) < 0 ) {
 		close( fd );
 		return false;
 	}
 
+	fd_nonblock( fd );
 	net.listener = fd;
+	atomic_store( &net.stop, false );
+	wake_init( &net.wake );
+	queue_init( &net.inbox );
+
+	net.workers_len = net_threads();
+	net.workers = grow( NULL, sizeof( wire_worker ) * net.workers_len );
+	memset( net.workers, 0, sizeof( wire_worker ) * net.workers_len );
+
+	for( int i = 0; i < net.workers_len; ++i ) {
+		wire_worker* worker = &net.workers[ i ];
+		wake_init( &worker->wake );
+		queue_init( &worker->outbox );
+		atomic_init( &worker->epoch, 0 );
+	}
+
+	for( int i = 0; i < net.workers_len; ++i ) {
+		if( pthread_create( &net.workers[ i ].thread, NULL, worker_main, &net.workers[ i ] ) ) fail( "can't start network thread" );
+	}
+
 	return true;
 }
 
 bool wire_respond( int64_t index, int64_t status, wire_val body ) {
-	if( index < 0 || index >= net.reqs_len || net.reqs[ index ].answered ) return false;
+	wire_msg* msg = index >= 0 && index < net.reqs_base + net.reqs_len ? net_req( index ) : NULL;
+	if( !msg ) return false;
 
-	wire_req* req = &net.reqs[ index ];
+	wire_worker* worker = msg->worker;
 	wire_text* own = ( wire_text* ) body.box;
-	const char* reason = status == 200 ? "OK" : status == 201 ? "Created" : status == 400 ? "Bad Request" : status == 404 ? "Not Found" : status == 405 ? "Method Not Allowed" : status == 500 ? "Internal Server Error" : "Status";
 
 	char head[ 256 ];
-	int size = snprintf( head, sizeof head, "HTTP/1.1 %d %s\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: %lld\r\nConnection: close\r\n\r\n", ( int ) status, reason, ( long long ) own->len );
+	int size = net_head( head, sizeof head, status, own->len, msg->keep );
+	msg->out_len = size + own->len;
+	msg->out = grow( NULL, msg->out_len );
+	memcpy( msg->out, head, size );
+	memcpy( msg->out + size, own->bytes, own->len );
 
-	bool ok = true;
-	const char* parts[ 2 ] = { head, own->bytes };
-	size_t sizes[ 2 ] = { ( size_t ) size, ( size_t ) own->len };
-	for( int i = 0; i < 2 && ok; ++i ) {
-		size_t done = 0;
-		while( done < sizes[ i ] ) {
-			ssize_t put = send( req->fd, parts[ i ] + done, sizes[ i ] - done, 0 );
-			if( put <= 0 ) {
-				ok = false;
-				break;
-			}
-			done += put;
-		}
-	}
-
-	close( req->fd );
-	req->answered = true;
-	return ok;
+	net.reqs[ index - net.reqs_base ] = NULL;
+	worker->dirty = true;
+	queue_push( &worker->outbox, &msg->link );
+	return true;
 }
 
 #else
@@ -2309,6 +2804,8 @@ static bool net_active( void ) {
 static bool net_step( void ) {
 	return false;
 }
+
+static void net_flush( void ) {}
 
 static void net_done( void ) {}
 
@@ -2333,6 +2830,12 @@ bool wire_serve( int64_t port ) {
 bool wire_respond( int64_t index, int64_t status, wire_val body ) {
 	( void ) index;
 	( void ) status;
+	( void ) body;
+	return false;
+}
+
+bool wire_publish( wire_val path, wire_val body ) {
+	( void ) path;
 	( void ) body;
 	return false;
 }
@@ -2754,6 +3257,7 @@ static void run( wire_obj* root, wire_action action ) {
 		}
 
 		if( suspended.len && input.waiters.len ) {
+			net_flush();
 			stdin_pull();
 			while( suspended.len ) tasks_push( &tasks, tasks_pop( &suspended ) );
 			continue;

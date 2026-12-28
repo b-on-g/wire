@@ -15,7 +15,7 @@ namespace $ {
 		| { kind: 'list', op: string }
 		| { kind: 'text', op: string }
 		| { kind: 'dict', op: string }
-		| { kind: 'assert' | 'print' | 'warn' | 'stdin' | 'arg' | 'file' | 'dir' | 'write' | 'exec' | 'serve' | 'exit' | 'respond' | 'fail' | 'failed' }
+		| { kind: 'assert' | 'print' | 'warn' | 'stdin' | 'arg' | 'file' | 'dir' | 'write' | 'exec' | 'serve' | 'exit' | 'respond' | 'publish' | 'fail' | 'failed' }
 		| { kind: 'request', field: 'method' | 'path' | 'body' }
 		| { kind: 'after', owner: string, member: string }
 		| { kind: 'invoke', owner: string, member: string, mode: 'read' | 'write' | 'action' }
@@ -91,7 +91,7 @@ namespace $ {
 
 	const prims = new Set([ 'int', 'float', 'bool', 'text' ])
 
-	const builtins = new Set([ 'assert', 'print', 'warn', 'after', 'fail', 'failed', 'stdin', 'arg', 'file', 'dir', 'write', 'exec', 'serve', 'exit', 'respond', 'request_method', 'request_path', 'request_body' ])
+	const builtins = new Set([ 'assert', 'print', 'warn', 'after', 'fail', 'failed', 'stdin', 'arg', 'file', 'dir', 'write', 'exec', 'serve', 'exit', 'respond', 'publish', 'request_method', 'request_path', 'request_body' ])
 
 	export class $wire_check {
 
@@ -617,17 +617,17 @@ namespace $ {
 				return callee.name === 'file' ? maybe( text ) : maybe( list( text ) )
 			}
 
-			if( builtin && ( callee.name === 'write' || callee.name === 'exec' ) ) {
+			if( builtin && ( callee.name === 'write' || callee.name === 'exec' || callee.name === 'publish' ) ) {
 				if( !scope.action ) return this.fail( expr.span, `${ callee.name } is allowed only in action` )
 				this.effects.add( expr )
-				const params = callee.name === 'write' ? [ text, text ] : [ text, list( text ) ]
+				const params = callee.name === 'exec' ? [ text, list( text ) ] : [ text, text ]
 				if( expr.args.length !== params.length ) return this.fail( expr.span, `${ callee.name } takes ${ params.map( show ).join( ' and ' ) }` )
 				params.forEach( ( param, index ) => {
 					const type = this.expr( expr.args[ index ], scope )
 					if( !fits( type, param ) ) this.fail( expr.args[ index ].span, `Expected ${ show( param ) }, got ${ show( type ) }` )
 				} )
 				this.refs.set( expr, { kind: callee.name } )
-				return callee.name === 'write' ? bool : int
+				return callee.name === 'exec' ? int : bool
 			}
 
 			if( builtin && callee.name === 'after' ) {
