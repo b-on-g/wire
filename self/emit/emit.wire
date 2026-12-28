@@ -193,9 +193,9 @@ object $wire_self_emit {
 			"",
 			... parts.map( code.descs_of ).fold( code.glued, [] ),
 			"",
-			... parts.map( code.bodies_of ).fold( code.glued, [] ).map( code.spaced ).fold( code.glued, [] ),
 			... main_rows,
 			"",
+			... parts.map( code.bodies_of ).fold( code.glued, [] ).map( code.spaced ).fold( code.glued, [] ),
 		].join( "\n" )
 	}
 
@@ -232,6 +232,10 @@ object $wire_self_emit_owner {
 
 	c() {
 		return name.slice( 1, name.size )
+	}
+
+	place() {
+		return program.code.cstr( check.uri )
 	}
 
 	member( index: int ) {
@@ -393,8 +397,12 @@ object $wire_self_emit_member {
 
 	body( st: $wire_self_emit_state ): $wire_self_emit_part {
 		return node.kind == "action"
-			? code.closed( statements( node.kids.at( 1 ), 0, st ), [ "static void A_{full}( wire_obj* self, const wire_val* args ) \{", "\t( void ) self; ( void ) args;" ], [ "static void A_{full}( wire_obj* self, const wire_val* args );" ] )
-			: code.closed( computed( st ), [ "static void F_{full}( wire_obj* self, const wire_val* keys, const wire_val* next, wire_val* out ) \{", "\t( void ) self; ( void ) keys; ( void ) next;" ], [] )
+			? code.closed( statements( node.kids.at( 1 ), 0, st ), mark( node ), [ "static void A_{full}( wire_obj* self, const wire_val* args ) \{", "\t{mark( node )}", "\t( void ) self; ( void ) args;" ], [ "static void A_{full}( wire_obj* self, const wire_val* args );" ] )
+			: code.closed( code.marked( computed( st ), node.kind == "abstract" ? mark( node ) : mark( check.body ) ), mark( node ), [ "static void F_{full}( wire_obj* self, const wire_val* keys, const wire_val* next, wire_val* out ) \{", "\t{mark( node )}", "\t( void ) self; ( void ) keys; ( void ) next;" ], [] )
+	}
+
+	mark( node: $wire_self_parse_node ) {
+		return "#line {node.row} {owner.place}"
 	}
 
 	computed( st: $wire_self_emit_state ): $wire_self_emit_part {
@@ -425,20 +433,20 @@ object $wire_self_emit_member {
 	}
 
 	statement( stmt: $wire_self_parse_node, st: $wire_self_emit_state ): $wire_self_emit_part {
-		return stmt.kind == "if" ? branch( stmt, ex( stmt.kids.at( 0 ), st ) ) : ex( stmt, st )
+		return stmt.kind == "if" ? branch( stmt, ex( stmt.kids.at( 0 ), st ) ) : code.marked( ex( stmt, st ), mark( stmt ) )
 	}
 
 	branch( stmt: $wire_self_parse_node, test: $wire_self_emit_part ): $wire_self_emit_part {
-		return branched( stmt, code.line( test, "if( {test.out}.b ) \{" ) )
+		return branched( stmt, code.marked( code.line( test, "if( {test.out}.b ) \{" ), mark( stmt ) ) )
 	}
 
 	branched( stmt: $wire_self_parse_node, head: $wire_self_emit_part ): $wire_self_emit_part {
-		return stmt.kids.at( 2 ).kids.size == 0 ? code.line( code.seq( head, code.tabbed( statements( stmt.kids.at( 1 ), 0, code.state( head ) ) ) ), "\}" )
-			: otherwise( stmt, code.line( code.seq( head, code.tabbed( statements( stmt.kids.at( 1 ), 0, code.state( head ) ) ) ), "\} else \{" ) )
+		return stmt.kids.at( 2 ).kids.size == 0 ? code.rows( code.seq( head, code.tabbed( statements( stmt.kids.at( 1 ), 0, code.state( head ) ) ) ), [ mark( stmt ), "\}" ] )
+			: otherwise( stmt, code.rows( code.seq( head, code.tabbed( statements( stmt.kids.at( 1 ), 0, code.state( head ) ) ) ), [ mark( stmt ), "\} else \{" ] ) )
 	}
 
 	otherwise( stmt: $wire_self_parse_node, head: $wire_self_emit_part ): $wire_self_emit_part {
-		return code.line( code.seq( head, code.tabbed( statements( stmt.kids.at( 2 ), 0, code.state( head ) ) ) ), "\}" )
+		return code.rows( code.seq( head, code.tabbed( statements( stmt.kids.at( 2 ), 0, code.state( head ) ) ) ), [ mark( stmt ), "\}" ] )
 	}
 
 	ex( expr: $wire_self_parse_node, st: $wire_self_emit_state ): $wire_self_emit_part {
@@ -733,7 +741,7 @@ object $wire_self_emit_member {
 	}
 
 	site( expr: $wire_self_parse_node, kind: $wire_self_check_kind, st: $wire_self_emit_state ): $wire_self_emit_part {
-		return code.sited( "S_{st.sites + 1}", st.capture, value( expr, kind, code.enter( st ) ) )
+		return code.sited( "S_{st.sites + 1}", st.capture, value( expr, kind, code.enter( st ) ), mark( expr ) )
 	}
 
 	list_at( expr: $wire_self_parse_node, out: text, builder: text, head: $wire_self_emit_part ): $wire_self_emit_part {
@@ -1017,18 +1025,24 @@ object $wire_self_emit_code {
 		)
 	}
 
-	closed( p: $wire_self_emit_part, head: list text, proto: list text ) {
-		return part( [], "", [], p.temps, p.places, p.sites, p.capture, p.kinds, [ ... p.protos, ... proto ], p.descs, [ ... p.bodies, [ ... head, ... p.lines.map( tab ), "\}" ].join( "\n" ) ] )
+	marks( lines: list text, mark: text ) {
+		return lines.size == 0 ? [] : "{mark}\n{lines.join( "\n{mark}\n" )}".split( "\n" )
 	}
 
-	sited( name: text, capture: bool, p: $wire_self_emit_part ) {
+	marked( p: $wire_self_emit_part, mark: text ) {
+		return part( marks( p.lines, mark ), p.out, p.outs, p.temps, p.places, p.sites, p.capture, p.kinds, p.protos, p.descs, p.bodies )
+	}
+
+	closed( p: $wire_self_emit_part, mark: text, head: list text, proto: list text ) {
+		return part( [], "", [], p.temps, p.places, p.sites, p.capture, p.kinds, [ ... p.protos, ... proto ], p.descs, [ ... p.bodies, [ mark, ... head, ... p.lines.map( tab ), mark, "\}" ].join( "\n" ) ] )
+	}
+
+	sited( name: text, capture: bool, p: $wire_self_emit_part, mark: text ) {
 		return part( [], name, [], p.temps, p.places, p.sites, capture, p.kinds, [ ... p.protos, "static void {name}( wire_obj* child, wire_val* out );" ], p.descs, [ ... p.bodies, [
+			mark,
 			"static void {name}( wire_obj* child, wire_val* out ) \{",
-			"\twire_obj* self = child->bind_owner;",
-			"\tconst wire_val* cap = child->captured;",
-			"\t( void ) self; ( void ) cap;",
-			... p.lines.map( tab ),
-			"\t*out = {p.out};",
+			... marks( [ "wire_obj* self = child->bind_owner;", "const wire_val* cap = child->captured;", "( void ) self; ( void ) cap;", ... p.lines, "*out = {p.out};" ], mark ).map( tab ),
+			mark,
 			"\}",
 		].join( "\n" ) ] )
 	}

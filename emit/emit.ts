@@ -168,12 +168,24 @@ namespace $ {
 		}
 
 		block( ctx: Ctx, task: ()=> void ) {
+			return this.capture( ctx, task ).map( line => '\t' + line )
+		}
+
+		capture( ctx: Ctx, task: ()=> void ) {
 			const outer = ctx.lines
 			ctx.lines = []
 			task()
 			const inner = ctx.lines
 			ctx.lines = outer
-			return inner.map( line => '\t' + line )
+			return inner
+		}
+
+		mark( span: $mol_span ) {
+			return `#line ${ span.row } ${ cstr( span.uri ) }`
+		}
+
+		marked( lines: string[], mark: string ) {
+			return lines.flatMap( line => [ mark, line ] )
 		}
 
 		members( owner: Owner ) {
@@ -235,10 +247,16 @@ namespace $ {
 				ctx.lines.push( `*out = ${ this.coerce( ctx, result, this.of( member.body ), this.check.value_type( owner, member ) ) };` )
 			}
 
+			const mark = this.mark( member.span )
+			const content = this.marked( ctx.lines, member.kind === 'abstract' ? mark : this.mark( member.body.span ) )
+
 			this.bodies.push( [
+				mark,
 				`static void F_${ name }( wire_obj* self, const wire_val* keys, const wire_val* next, wire_val* out ) {`,
+				`\t${ mark }`,
 				`\t( void ) self; ( void ) keys; ( void ) next;`,
-				... ctx.lines.map( line => '\t' + line ),
+				... content.map( line => '\t' + line ),
+				mark,
 				`}`,
 			].join( '\n' ) )
 		}
@@ -254,29 +272,37 @@ namespace $ {
 
 			for( const statement of member.body ) this.statement( statement, ctx )
 
+			const mark = this.mark( member.span )
+
 			this.protos.push( `static void A_${ name }( wire_obj* self, const wire_val* args );` )
 			this.bodies.push( [
+				mark,
 				`static void A_${ name }( wire_obj* self, const wire_val* args ) {`,
+				`\t${ mark }`,
 				`\t( void ) self; ( void ) args;`,
 				... ctx.lines.map( line => '\t' + line ),
+				mark,
 				`}`,
 			].join( '\n' ) )
 		}
 
 		statement( statement: $wire_ast_stmt, ctx: Ctx ) {
+			const mark = this.mark( statement.span )
+
 			if( statement.kind !== 'if' ) {
-				this.expr( statement, ctx )
+				ctx.lines.push( ... this.marked( this.capture( ctx, ()=> this.expr( statement, ctx ) ), mark ) )
 				return
 			}
 
-			const test = this.expr( statement.test, ctx )
-			ctx.lines.push( `if( ${ test }.b ) {` )
+			ctx.lines.push( ... this.marked( this.capture( ctx, ()=> {
+				ctx.lines.push( `if( ${ this.expr( statement.test, ctx ) }.b ) {` )
+			} ), mark ) )
 			ctx.lines.push( ... this.block( ctx, ()=> statement.then.forEach( item => this.statement( item, ctx ) ) ) )
 			if( statement.else.length ) {
-				ctx.lines.push( `} else {` )
+				ctx.lines.push( mark, `} else {` )
 				ctx.lines.push( ... this.block( ctx, ()=> statement.else.forEach( item => this.statement( item, ctx ) ) ) )
 			}
-			ctx.lines.push( `}` )
+			ctx.lines.push( mark, `}` )
 		}
 
 		args( ctx: Ctx, args: Expr[], types: Type[] ) {
@@ -770,13 +796,19 @@ namespace $ {
 
 			ctx.lines.push( `*out = ${ this.coerce( ctx, this.expr( value, ctx ), this.of( value ), type ) };` )
 
+			const mark = this.mark( value.span )
+
 			this.protos.push( `static void ${ name }( wire_obj* child, wire_val* out );` )
 			this.bodies.push( [
+				mark,
 				`static void ${ name }( wire_obj* child, wire_val* out ) {`,
-				`\twire_obj* self = child->bind_owner;`,
-				`\tconst wire_val* cap = child->captured;`,
-				`\t( void ) self; ( void ) cap;`,
-				... ctx.lines.map( line => '\t' + line ),
+				... this.marked( [
+					`wire_obj* self = child->bind_owner;`,
+					`const wire_val* cap = child->captured;`,
+					`( void ) self; ( void ) cap;`,
+					... ctx.lines,
+				], mark ).map( line => '\t' + line ),
+				mark,
 				`}`,
 			].join( '\n' ) )
 
@@ -904,9 +936,9 @@ namespace $ {
 				'',
 				... this.descriptors,
 				'',
-				... this.bodies.flatMap( body => [ body, '' ] ),
 				... main,
 				'',
+				... this.bodies.flatMap( body => [ body, '' ] ),
 			].join( '\n' )
 		}
 

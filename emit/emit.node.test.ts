@@ -297,6 +297,45 @@ namespace $ {
 			$mol_assert_equal( result, { status: 0, stdout: 'ok $wire_emit_case.fill\n', stderr: '' } )
 		},
 
+		'lldb stops and backtraces on wire lines'() {
+			const text = [
+				'object $wire_emit_case {',
+				'',
+				'	checked( n: int ) {',
+				'		return n >= 0 ? n : fail( "negative {n}" )',
+				'	}',
+				'',
+				'	action main() {',
+				'		print( "{checked( 1 )}" )',
+				'		print( "{checked( -1 )}" )',
+				'	}',
+				'',
+				'}',
+			].join( '\n' )
+			const check = new $wire_check([ $wire_parse( text, 'wire/emit/case.native.wire' ) ])
+			const code = new $wire_emit( check ).program( 'native' )
+
+			const dir = $node.fs.mkdtempSync( $node.path.join( $node.os.tmpdir(), 'wire_' ) )
+			$node.fs.writeFileSync( $node.path.join( dir, 'main.c' ), code )
+			const cc = $node.child_process.spawnSync( 'zig', [ 'cc', '-std=c11', '-O2', `-I${ $node.path.resolve( 'wire/rt' ) }`, '-o', 'native', 'main.c', $node.path.resolve( 'wire/rt/rt.c' ), $node.path.resolve( 'wire/rt/hamt.c' ) ], { cwd: dir, encoding: 'utf8' } )
+			const lldb = $node.child_process.spawnSync( 'lldb', [ '-b', '-o', 'b case.native.wire:9', '-o', 'b wire_fail', '-o', 'run', '-o', 'bt', '-o', 'continue', '-o', 'bt', '-o', 'continue', 'native' ], { cwd: dir, encoding: 'utf8' } )
+			$node.fs.rmSync( dir, { recursive: true, force: true } )
+
+			const frames = ( lldb.stdout ?? '' ).split( '\n' )
+				.map( line => /frame #\d+: .*`(\w+)\(.*\) at ([^ :]+\.wire):(\d+)/.exec( line ) )
+				.filter( found => found )
+				.map( found => `${ found![1] } ${ found![2] }:${ found![3] }` )
+
+			$mol_assert_equal( code.includes( '\t#line 9 "wire/emit/case.native.wire"\n\twire_val t' ), true )
+			$mol_assert_equal( cc.stderr, '' )
+			$mol_assert_equal( frames, [
+				'A_wire_emit_case__main case.native.wire:9',
+				'A_wire_emit_case__main case.native.wire:9',
+				'F_wire_emit_case__checked case.native.wire:4',
+				'A_wire_emit_case__main case.native.wire:9',
+			] )
+		},
+
 	})
 
 }
