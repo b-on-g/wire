@@ -175,7 +175,7 @@ object $wire_self_check {
 	builtins() {
 		return [
 			"assert": true, "print": true, "warn": true, "after": true, "fail": true, "failed": true, "stdin": true, "arg": true, "file": true, "dir": true,
-			"write": true, "exec": true, "serve": true, "exit": true, "respond": true, "publish": true, "request_method": true, "request_path": true, "request_body": true,
+			"write": true, "exec": true, "serve": true, "exit": true, "respond": true, "request_method": true, "request_path": true, "request_body": true,
 		]
 	}
 
@@ -183,7 +183,7 @@ object $wire_self_check {
 		return name == "fail" || name == "file" || name == "dir" || name == "print" || name == "warn" ? [ simple( "text" ) ]
 			: name == "assert" ? [ simple( "bool" ) ]
 			: name == "respond" ? [ simple( "int" ), simple( "int" ), simple( "text" ) ]
-			: name == "write" || name == "publish" ? [ simple( "text" ), simple( "text" ) ]
+			: name == "write" ? [ simple( "text" ), simple( "text" ) ]
 			: name == "exec" ? [ simple( "text" ), list_of( simple( "text" ) ) ]
 			: [ simple( "int" ) ]
 	}
@@ -1057,7 +1057,7 @@ object $wire_self_check_member {
 	builtin_effect( expr: $wire_self_parse_node, name: text ) {
 		return name == "fail" ? arity( expr ) == 1
 			: name == "failed" ? arity( expr ) == 1 && effect( arg( expr, 0 ) )
-			: name == "serve" || name == "exit" || name == "respond" || name == "publish" || name == "write" || name == "exec" || name == "after" ? acting
+			: name == "serve" || name == "exit" || name == "respond" || name == "write" || name == "exec" || name == "after" ? acting
 			: name == "assert" || name == "print" || name == "warn" ? acting && arity( expr ) == 1
 			: false
 	}

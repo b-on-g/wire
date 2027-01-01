@@ -2171,7 +2171,6 @@ struct wire_worker {
 	pthread_t thread;
 	wire_wake wake;
 	wire_queue outbox;
-	_Atomic uint64_t epoch;
 	bool dirty;
 	wire_slab slab;
 	wire_conn** conns;
@@ -2180,13 +2179,6 @@ struct wire_worker {
 	struct pollfd* fds;
 	int fds_cap;
 };
-
-typedef struct wire_snap {
-	struct wire_snap* retired;
-	uint64_t epoch;
-	int64_t len;
-	wire_val items[];
-} wire_snap;
 
 static struct {
 	int listener;
@@ -2201,9 +2193,6 @@ static struct {
 	wire_worker* workers;
 	int workers_len;
 	atomic_bool stop;
-	_Atomic( wire_snap* ) snap;
-	_Atomic uint64_t epoch;
-	wire_snap* retired;
 } net = { .listener = -1 };
 
 static wire_msg* net_req( int64_t index ) {
@@ -2364,38 +2353,6 @@ static void conn_flush( wire_conn* conn ) {
 	conn->out_pos = conn->out_len = 0;
 }
 
-static wire_snap* snap_enter( wire_worker* worker ) {
-	atomic_store( &worker->epoch, atomic_load( &net.epoch ) + 1 );
-	return atomic_load( &net.snap );
-}
-
-static void snap_leave( wire_worker* worker ) {
-	atomic_store_explicit( &worker->epoch, 0, memory_order_release );
-}
-
-static bool net_cached( wire_worker* worker, wire_conn* conn, const wire_head* head ) {
-	if( head->method_len != 3 || memcmp( head->method, "GET", 3 ) ) return false;
-
-	bool found = false;
-	wire_snap* snap = snap_enter( worker );
-
-	for( int64_t i = 0; snap && i < snap->len && !found; ++i ) {
-		wire_text* path = ( wire_text* ) snap->items[ i * 2 ].box;
-		if( ( size_t ) path->len != head->path_len || memcmp( path->bytes, head->path, head->path_len ) ) continue;
-		wire_text* body = ( wire_text* ) snap->items[ i * 2 + 1 ].box;
-		char top[ 256 ];
-		int size = net_head( top, sizeof top, 200, body->len, head->keep );
-		conn_put( conn, top, size );
-		conn_put( conn, body->bytes, body->len );
-		found = true;
-	}
-
-	snap_leave( worker );
-
-	if( found && !head->keep ) conn->done = true;
-	return found;
-}
-
 static void net_submit( wire_worker* worker, wire_conn* conn, const wire_head* head ) {
 	size_t size = sizeof( wire_msg ) + head->method_len + head->path_len + head->body_len;
 	wire_msg* msg = slab_alloc( &worker->slab, size );
@@ -2423,7 +2380,7 @@ static void conn_feed( wire_worker* worker, wire_conn* conn ) {
 		wire_head head;
 		size_t used = net_parse( conn->in, conn->in_len, &head );
 		if( !used ) return;
-		if( !net_cached( worker, conn, &head ) ) net_submit( worker, conn, &head );
+		net_submit( worker, conn, &head );
 		memmove( conn->in, conn->in + used, conn->in_len - used );
 		conn->in_len -= used;
 	}
@@ -2584,77 +2541,12 @@ static void net_flush( void ) {
 	}
 }
 
-static size_t snap_size( int64_t len ) {
-	return sizeof( wire_snap ) + sizeof( wire_val ) * 2 * len;
-}
-
-static void snap_drop( wire_snap* snap ) {
-	for( int64_t i = 0; i < snap->len * 2; ++i ) wire_release( &text_type, snap->items[ i ] );
-	wire_pool_free( snap, snap_size( snap->len ) );
-}
-
-static void snap_reclaim( bool all ) {
-	uint64_t low = UINT64_MAX;
-	for( int i = 0; i < net.workers_len && !all; ++i ) {
-		uint64_t epoch = atomic_load( &net.workers[ i ].epoch );
-		if( epoch && epoch < low ) low = epoch;
-	}
-
-	wire_snap** at = &net.retired;
-	while( *at ) {
-		wire_snap* snap = *at;
-		if( !all && snap->epoch >= low ) {
-			at = &snap->retired;
-			continue;
-		}
-		*at = snap->retired;
-		snap_drop( snap );
-	}
-}
-
-bool wire_publish( wire_val path, wire_val body ) {
-	wire_snap* old = atomic_load_explicit( &net.snap, memory_order_relaxed );
-	wire_text* key = ( wire_text* ) path.box;
-	int64_t len = old ? old->len : 0;
-	int64_t at = len;
-
-	for( int64_t i = 0; i < len && at == len; ++i ) {
-		wire_text* known = ( wire_text* ) old->items[ i * 2 ].box;
-		if( known->len == key->len && !memcmp( known->bytes, key->bytes, key->len ) ) at = i;
-	}
-
-	int64_t size = at == len ? len + 1 : len;
-	wire_snap* snap = wire_pool_alloc( snap_size( size ) );
-	snap->retired = NULL;
-	snap->epoch = 0;
-	snap->len = size;
-
-	for( int64_t i = 0; i < size; ++i ) {
-		snap->items[ i * 2 ] = i == at ? path : old->items[ i * 2 ];
-		snap->items[ i * 2 + 1 ] = i == at ? body : old->items[ i * 2 + 1 ];
-		wire_retain( &text_type, snap->items[ i * 2 ] );
-		wire_retain( &text_type, snap->items[ i * 2 + 1 ] );
-	}
-
-	atomic_store( &net.snap, snap );
-
-	if( old ) {
-		old->epoch = atomic_fetch_add( &net.epoch, 1 ) + 1;
-		old->retired = net.retired;
-		net.retired = old;
-	}
-
-	snap_reclaim( false );
-	return true;
-}
-
 static bool net_active( void ) {
 	return net.waiters.len > 0;
 }
 
 static bool net_step( void ) {
 	net_flush();
-	snap_reclaim( false );
 
 	bool stdin_ready = false;
 	bool news = net_drain();
@@ -2716,10 +2608,6 @@ static void net_done( void ) {
 		net.listener = -1;
 	}
 
-	wire_snap* snap = atomic_exchange( &net.snap, NULL );
-	if( snap ) snap_drop( snap );
-	snap_reclaim( true );
-
 	if( !net.obj ) return;
 	wire_obj_destroy( net.obj );
 	net.obj = NULL;
@@ -2765,7 +2653,6 @@ bool wire_serve( int64_t port ) {
 		wire_worker* worker = &net.workers[ i ];
 		wake_init( &worker->wake );
 		queue_init( &worker->outbox );
-		atomic_init( &worker->epoch, 0 );
 	}
 
 	for( int i = 0; i < net.workers_len; ++i ) {
@@ -2830,12 +2717,6 @@ bool wire_serve( int64_t port ) {
 bool wire_respond( int64_t index, int64_t status, wire_val body ) {
 	( void ) index;
 	( void ) status;
-	( void ) body;
-	return false;
-}
-
-bool wire_publish( wire_val path, wire_val body ) {
-	( void ) path;
 	( void ) body;
 	return false;
 }

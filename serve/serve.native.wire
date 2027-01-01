@@ -67,7 +67,6 @@ object $wire_serve {
 	action step() {
 		if is_order {
 			place()
-			publish( "/free", free )
 		}
 		respond( seen, status, answer )
 		seen( seen + 1 )
@@ -76,7 +75,6 @@ object $wire_serve {
 
 	action main() {
 		serve( port )
-		publish( "/free", free )
 		step()
 	}
 

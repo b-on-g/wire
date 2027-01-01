@@ -567,7 +567,7 @@ object $wire_self_emit_member {
 			: ref == "file" || ref == "dir" ? code.around( ex( arg( expr, 0 ), st ), out, "wire_{ref}( ", " )" )
 			: ref == "stdin" || ref == "arg" ? code.around( ex( arg( expr, 0 ), st ), out, "wire_{ref}( ", ".i )" )
 			: ref == "request_method" || ref == "request_path" || ref == "request_body" ? code.around( ex( arg( expr, 0 ), st ), out, "wire_request_{ref.slice( 8, ref.size )}( ", ".i )" )
-			: ref == "write" || ref == "exec" || ref == "serve" || ref == "exit" || ref == "respond" || ref == "publish" ? code.effectful( out, ref, values( arg_nodes( expr, 0, arity( expr ) ), [], 0, st ) )
+			: ref == "write" || ref == "exec" || ref == "serve" || ref == "exit" || ref == "respond" ? code.effectful( out, ref, values( arg_nodes( expr, 0, arity( expr ) ), [], 0, st ) )
 			: ref == "list" ? listed( expr, out, inner, target_of( expr, st, inner ) )
 			: ref == "dict" ? dict_call( expr, out, call_kind( expr, inner ), target_of( expr, st, inner ) )
 			: code.text_op( out, op( expr ), call_kind( expr, inner ), target_of( expr, st, inner ), values( arg_nodes( expr, 0, arity( expr ) ), [], 0, code.state( target_of( expr, st, inner ) ) ) )
