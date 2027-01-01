@@ -61,7 +61,21 @@ object $wire_cmd_main {
 		} else if !cmd.runnable {
 			warn( cmd.missing )
 			exit( 1 )
-		} else if exec( "mkdir", [ "-p", cmd.out ] ) != 0 || !write( "{cmd.out}/main.c", cmd.code ) || exec( "zig", cmd.cc_args ) != 0 {
+		} else if exec( "mkdir", [ "-p", cmd.out ] ) != 0 || !write( "{cmd.out}/main.c", cmd.code ) {
+			exit( 1 )
+		} else {
+			link( 0 )
+		}
+	}
+
+	action link( at: int ) {
+		if at < cmd.pragmas.size {
+			if exec( "zig", cmd.expand_args( cmd.pragmas.at( at ) ) ) != 0 {
+				exit( 1 )
+			} else {
+				link( at + 1 )
+			}
+		} else if exec( "zig", cmd.cc_args ) != 0 {
 			exit( 1 )
 		} else if cmd.runs {
 			exit( exec( cmd.binary, [] ) )

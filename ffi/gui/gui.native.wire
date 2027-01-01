@@ -1,0 +1,9 @@
+object $wire_ffi_gui {
+
+	depth( fallback: int ): int
+
+	action main() {
+		print( "{depth( 24 )}" )
+	}
+
+}

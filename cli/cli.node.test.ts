@@ -15,6 +15,12 @@ namespace $ {
 			$mol_assert_equal( $node.fs.existsSync( 'wire/demonative/hello/-/x86_64-windows-gnu/wire/native/main.c' ), true )
 		},
 
+		'cli links libraries and subsystem from pragmas of module c'() {
+			$mol_assert_equal( $wire_cli([ 'build', 'wire/ffi/gui', '--target', 'x86_64-windows-gnu' ]), 0 )
+			const exe = $node.fs.readFileSync( 'wire/ffi/gui/-/x86_64-windows-gnu/native.exe' )
+			$mol_assert_equal( exe.readUInt16LE( exe.readUInt32LE( 60 ) + 92 ), 2 )
+		},
+
 		'cli prints c'() {
 			const run = $node.child_process.spawnSync( 'node', [ 'wire/cli/-/node.js', 'c', 'wire/demonative/hello' ], { encoding: 'utf8' } )
 			$mol_assert_equal( run.status, 0 )

@@ -42,7 +42,9 @@ namespace $ {
 
 			out.resolve( 'main.c' ).text( code )
 
-			this.run( out, [ 'zig', 'cc', '-std=c11', mode === 'test' ? '-O1' : '-O2', `-I${ rt.path() }`, `-I${ platform.path() }`, '-o', target.path(), 'main.c', ... [ ... runtime, ... natives ].map( file => file.path() ) ] )
+			const links = [ ... new Set( natives.filter( file => file.text().includes( '#pragma comment' ) ).flatMap( file => $wire_link( String( this.$.$mol_run.spawn({ command: [ 'zig', 'cc', '-std=c11', `-I${ rt.path() }`, `-I${ platform.path() }`, '-E', file.path() ], dir: out.path() }).stdout ) ) ) ) ]
+
+			this.run( out, [ 'zig', 'cc', '-std=c11', mode === 'test' ? '-O1' : '-O2', `-I${ rt.path() }`, `-I${ platform.path() }`, '-o', target.path(), 'main.c', ... [ ... runtime, ... natives ].map( file => file.path() ), ... links ] )
 			return out.resolve( 'main.c' )
 		}
 

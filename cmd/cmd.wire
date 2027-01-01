@@ -376,8 +376,54 @@ object $wire_cmd {
 		]
 	}
 
+	pragmatic( uri: text ) {
+		return ( file( uri ) ?? "" ).find( "#pragma comment" ) != none
+	}
+
+	pragmas() {
+		return natives.filter( pragmatic )
+	}
+
+	expanded( uri: text ) {
+		return "{out}/{uri.split( "/" ).join( "_" )}.i"
+	}
+
+	expand_args( uri: text ) {
+		return [ "cc", ... target_args, ... ( platform == "freestanding" ? [ "-ffreestanding" ] : [] ), "-std=c11", "-I{runtime}", "-I{platform_dir}", "-E", "-o", expanded( uri ), uri ]
+	}
+
+	compact( line: text ) {
+		return line.split( " " ).join( "" ).split( "\t" ).join( "" )
+	}
+
+	directive( line: text ) {
+		return compact( line ).slice( 0, 15 ) == "#pragmacomment("
+	}
+
+	quoted( line: text ) {
+		return compact( line ).slice( ( compact( line ).find( "\"" ) ?? 0 ) + 1, compact( line ).size - 2 )
+	}
+
+	library( name: text ) {
+		return name.size > 4 && name.slice( name.size - 4, name.size ) == ".lib" ? name.slice( 0, name.size - 4 ) : name
+	}
+
+	link( line: text ) {
+		return compact( line ).slice( 15, 19 ) == "lib," ? [ "-l{library( quoted( line ) )}" ]
+			: compact( line ).slice( 15, 22 ) == "linker," ? [ "-Wl,--{quoted( line ).slice( 1, quoted( line ).size ).split( ":" ).join( "," )}" ]
+			: []
+	}
+
+	pragma_links( uri: text ) {
+		return ( file( expanded( uri ) ) ?? "" ).split( "\n" ).filter( directive ).map( link ).fold( joined, [] )
+	}
+
+	links() {
+		return pragmas.map( pragma_links ).fold( joined, [] ).fold( distinct, [] )
+	}
+
 	cc_args() {
-		return [ "cc", ... target_args, ... bare_args, "-std=c11", "-O2", "-I{runtime}", "-I{platform_dir}", "-o", binary, "{out}/main.c", ... sources, ... natives ]
+		return [ "cc", ... target_args, ... bare_args, "-std=c11", "-O2", "-I{runtime}", "-I{platform_dir}", "-o", binary, "{out}/main.c", ... sources, ... natives, ... links ]
 	}
 
 	runs() {

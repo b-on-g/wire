@@ -51,6 +51,14 @@ namespace $ {
 			$mol_assert_equal( run( 'wire/demonative/hello/-/native' ).stdout, 'Hello, World!\n' )
 		},
 
+		'wire links libraries and subsystem from pragmas of module c'() {
+			$mol_assert_equal( run( wire, 'build', '--target', 'x86_64-windows-gnu', 'wire/ffi/gui' ), { status: 0, stdout: 'wire/ffi/gui/-/x86_64-windows-gnu/native.exe\n', stderr: '' } )
+			const exe = $node.fs.readFileSync( 'wire/ffi/gui/-/x86_64-windows-gnu/native.exe' )
+			$mol_assert_equal( exe.readUInt16LE( exe.readUInt32LE( 60 ) + 92 ), 2 )
+			$mol_assert_equal( run( wire, 'build', 'wire/ffi/gui' ).status, 0 )
+			$mol_assert_equal( run( 'wire/ffi/gui/-/native' ).stdout, '24\n' )
+		},
+
 		'wire exits with 1 and errors in stderr'() {
 			const dir = 'wire/cmd/-/broken'
 			$node.fs.mkdirSync( dir, { recursive: true } )
