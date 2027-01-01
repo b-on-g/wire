@@ -609,7 +609,14 @@ object $wire_self_emit_member {
 
 	foreign_call( expr: $wire_self_parse_node, out: text, args: $wire_self_emit_part, call: text ) {
 		return callee( expr ).value.kind == "void" ? code.named( code.effect( args, "{call};" ), "" )
-			: callee( expr ).value.kind == "text" ? code.fill( args, out, "wire_val {out} = wire_text_c( {call} );" )
+			: callee( expr ).value.kind == "text" && callee( expr ).node.kind == "foreign" ? code.fill( args, out, "wire_val {out} = wire_text_c( {call} );" )
+			: callee( expr ).value.kind == "text" ? code.named( code.placed( code.rows( args, [
+				"wire_val {out};",
+				"if( wire_effect( {args.places + 1} ) ) \{",
+				"\t{out} = wire_text_c( {call} );",
+				"\twire_result_text_set( {out} );",
+				"\} else {out} = wire_result_text_get();",
+			] ) ), out )
 			: callee( expr ).node.kind == "foreign" ? code.fill( args, out, "wire_val {out} = \{ .{callee( expr ).value.kind.slice( 0, 1 )} = {call} \};" )
 			: code.named( code.placed( code.rows( args, [
 				"wire_val {out} = \{ .i = 0 \};",

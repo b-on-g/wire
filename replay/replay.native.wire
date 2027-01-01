@@ -12,6 +12,13 @@ object $wire_replay {
 		flag( true )
 	}
 
+	action stamp(): text
+
+	action stamped() {
+		print( "go" )
+		print( "{stamp()} {stdin( 1 ) ?? "eof"}" )
+	}
+
 	action say( line: text ) {
 		print( line )
 	}
@@ -57,6 +64,8 @@ object $wire_replay {
 			after( repeat )
 		} else if mode == "nested" {
 			after( nested )
+		} else if mode == "stamped" {
+			after( stamped )
 		}
 	}
 

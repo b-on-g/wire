@@ -225,8 +225,7 @@ namespace $ {
 			}
 
 			if( !member.type ) return
-			if( member.effect && !prim( member.type, [ 'int', 'float', 'bool' ] ) ) this.fail( member.type.span, `Foreign action ${ member.name } returns only int, float or bool` )
-			if( !member.effect && !prim( member.type, [ 'int', 'float', 'bool', 'text' ] ) ) this.fail( member.type.span, `Foreign ${ member.name } returns only int, float, bool or text` )
+			if( !prim( member.type, [ 'int', 'float', 'bool', 'text' ] ) ) this.fail( member.type.span, `Foreign ${ member.name } returns only int, float, bool or text` )
 		}
 
 		statements( body: $wire_ast_stmt[], scope: Scope ) {

@@ -685,8 +685,16 @@ namespace $ {
 					this.effect( ctx, ()=> push( `${ call };` ) )
 					return ''
 				}
-				if( result.kind === 'text' ) {
+				if( result.kind === 'text' && !foreign.effect ) {
 					push( `wire_val ${ out } = wire_text_c( ${ call } );` )
+					return out
+				}
+				if( result.kind === 'text' ) {
+					push( `wire_val ${ out };` )
+					push( `if( wire_effect( ${ ++this.places } ) ) {` )
+					push( `\t${ out } = wire_text_c( ${ call } );` )
+					push( `\twire_result_text_set( ${ out } );` )
+					push( `} else ${ out } = wire_result_text_get();` )
 					return out
 				}
 				const field = result.kind[0]

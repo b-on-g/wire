@@ -1986,6 +1986,7 @@ typedef struct {
 	uint64_t path;
 	uint32_t place;
 	uint32_t rep;
+	bool text;
 	int64_t result;
 } wire_done;
 
@@ -2113,7 +2114,7 @@ bool wire_effect( uint32_t place ) {
 		effects.done = wire_grow( effects.done, sizeof( wire_done ) * effects.cap );
 	}
 	effects.slot = effects.len;
-	effects.done[ effects.len++ ] = ( wire_done ){ path, place, rep, 0 };
+	effects.done[ effects.len++ ] = ( wire_done ){ path, place, rep, false, 0 };
 	return true;
 }
 
@@ -2123,6 +2124,29 @@ void wire_result_set( int64_t value ) {
 
 int64_t wire_result_get( void ) {
 	return effects.done[ effects.slot ].result;
+}
+
+void wire_result_text_set( wire_val text ) {
+	wire_retain( &wire_text_type, text );
+	effects.done[ effects.slot ].text = true;
+	effects.done[ effects.slot ].result = ( int64_t ) ( intptr_t ) text.box;
+}
+
+wire_val wire_result_text_get( void ) {
+	wire_val text = { .box = ( wire_box* ) ( intptr_t ) effects.done[ effects.slot ].result };
+	wire_retain( &wire_text_type, text );
+	return wire_keep( &wire_text_type, text );
+}
+
+static void effects_drop( void ) {
+	for( int i = 0; i < effects.len; ++i ) {
+		if( effects.done[ i ].text ) wire_release( &wire_text_type, ( wire_val ){ .box = ( wire_box* ) ( intptr_t ) effects.done[ i ].result } );
+	}
+	wire_mem_free( effects.done );
+	effects.done = NULL;
+	effects.len = 0;
+	effects.cap = 0;
+	effects.prior = 0;
 }
 
 static int64_t exit_code = 0;
@@ -2226,21 +2250,13 @@ static bool attempt( wire_task* task ) {
 		wire_failures += 1;
 		say_failed( rt.fault_where, reason );
 		wire_release( &wire_text_type, reason );
-		wire_mem_free( effects.done );
-		effects.done = NULL;
-		effects.len = 0;
-		effects.cap = 0;
-		effects.prior = 0;
+		effects_drop();
 		return true;
 	}
 
 	task->action( task->obj, NULL );
 
-	wire_mem_free( effects.done );
-	effects.done = NULL;
-	effects.len = 0;
-	effects.cap = 0;
-	effects.prior = 0;
+	effects_drop();
 
 	rt.frame = frame.prev;
 	rt.current = current;

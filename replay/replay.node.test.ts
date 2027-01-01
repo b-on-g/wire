@@ -46,6 +46,11 @@ namespace $ {
 			$mol_assert_equal( run( 'nested', 'two' ), { status: 0, stdout: 'one\ntwo\nline\n' } )
 		},
 
+		'restart returns saved text of foreign action without calling it again'() {
+			$mol_assert_equal( $wire_cli([ 'build', root ]), 0 )
+			$mol_assert_equal( run( 'stamped', 'go' ), { status: 0, stdout: 'go\nstamp 1 line\n' } )
+		},
+
 	})
 
 }

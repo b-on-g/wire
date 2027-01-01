@@ -195,6 +195,8 @@ uint64_t wire_call( uint32_t place );
 void wire_back( uint64_t path );
 void wire_result_set( int64_t value );
 int64_t wire_result_get( void );
+void wire_result_text_set( wire_val text );
+wire_val wire_result_text_get( void );
 wire_val wire_file( wire_val path );
 bool wire_write( wire_val path, wire_val text );
 int64_t wire_exec( wire_val command, wire_val args );

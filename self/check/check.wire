@@ -412,8 +412,7 @@ object $wire_self_check_member {
 
 	foreign_result() {
 		return node.kids.at( 1 ).kind == "auto" ? []
-			: node.kind == "foreign_act" && ( node.kids.at( 1 ).kind != "prim" || node.kids.at( 1 ).value == "text" ) ? [ owner.place( node.kids.at( 1 ), "Foreign action {node.value} returns only int, float or bool" ) ]
-			: node.kind == "foreign" && node.kids.at( 1 ).kind != "prim" ? [ owner.place( node.kids.at( 1 ), "Foreign {node.value} returns only int, float, bool or text" ) ]
+			: node.kids.at( 1 ).kind != "prim" ? [ owner.place( node.kids.at( 1 ), "Foreign {node.value} returns only int, float, bool or text" ) ]
 			: []
 	}
 
