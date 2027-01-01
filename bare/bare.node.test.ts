@@ -45,6 +45,28 @@ namespace $ {
 		return { code: run.status, stdout: run.stdout, stderr: run.stderr }
 	}
 
+	function echo_live( lines: number, marks: number[] ) {
+		const dir = build( 'wasm32-freestanding', '', 'wire/bare/echo' )
+		const module = new WebAssembly.Module( $node.fs.readFileSync( $node.path.join( dir, 'out' ) ) )
+		$node.fs.rmSync( dir, { recursive: true, force: true } )
+
+		let memory = null as null | WebAssembly.Memory
+		const instance = new WebAssembly.Instance( module, { env: { write: ()=> {} } } )
+		const exports = instance.exports as any
+		memory = exports.memory
+
+		const live = [] as number[]
+		exports.wire_start()
+		for( let line = 1; line <= lines; ++line ) {
+			new Uint8Array( memory!.buffer, exports.wire_input_bytes( 1 ), 1 ).set( [ 0x31 ] )
+			exports.wire_input( 1 )
+			if( marks.includes( line ) ) live.push( Number( exports.wire_arena_live() ) )
+		}
+		live.push( exports.wire_input_end() )
+
+		return live
+	}
+
 	function echo_wasm( chunks: string[] ) {
 		const dir = build( 'wasm32-freestanding', '', 'wire/bare/echo' )
 		const module = new WebAssembly.Module( $node.fs.readFileSync( $node.path.join( dir, 'out' ) ) )
@@ -80,6 +102,12 @@ namespace $ {
 			$mol_assert_equal( bare.stderr, host.stderr )
 			$mol_assert_equal( host.stdout, 'жду\n1 1\n2 3\n39 42\nитог 42\n' )
 			$mol_assert_equal( bare.codes, [ -1, -1, -1, host.code ] )
+		},
+
+		'read input lines are freed when nobody observes them'() {
+			const [ first, last, code ] = echo_live( 5000, [ 1000, 5000 ] )
+			$mol_assert_equal( last, first )
+			$mol_assert_equal( code, 0 )
 		},
 
 		'wasm32-freestanding prints through the host hook exactly what posix prints'() {

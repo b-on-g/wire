@@ -937,7 +937,7 @@ wire_val wire_list_join( wire_val list, wire_val separator ) {
 
 typedef enum { FRESH, DOUBT, STALE } wire_state;
 
-typedef enum { NODE_ATOM, NODE_OBJ } wire_node_kind;
+typedef enum { NODE_ATOM, NODE_OBJ, NODE_TASK } wire_node_kind;
 
 typedef struct {
 	union {
@@ -1600,7 +1600,7 @@ static void destroy( wire_id id ) {
 			for( int i = 0; i < member->keys; ++i ) wire_release( member->key_types[ i ], keys[ i ] );
 			if( member->keys > 1 ) wire_mem_free( keys );
 		}
-	} else {
+	} else if( kind == NODE_OBJ ) {
 		obj->dead = true;
 		for( int i = 0; i < obj->captured_len; ++i ) wire_release( obj->captured_types[ i ], obj->captured[ i ] );
 		wire_pool_free( obj->captured, sizeof( wire_val ) * ( obj->captured_len + 1 ) );
@@ -2183,6 +2183,7 @@ typedef struct {
 	wire_done* done;
 	int len;
 	int cap;
+	wire_id sub;
 } wire_task;
 
 typedef struct {
@@ -2216,7 +2217,7 @@ static wire_task tasks_pop( wire_tasks* queue ) {
 }
 
 void wire_after( wire_obj* obj, wire_action action ) {
-	tasks_push( &tasks, ( wire_task ){ obj, obj->node, action, NULL, 0, 0 } );
+	tasks_push( &tasks, ( wire_task ){ obj, obj->node, action, NULL, 0, 0, { UINT32_MAX, 0 } } );
 }
 
 static bool attempt( wire_task* task ) {
@@ -2228,9 +2229,11 @@ static bool attempt( wire_task* task ) {
 	effects.prior = task->len;
 	effects_begin();
 
+	if( !get( task->sub ) ) task->sub = alloc( NODE_TASK, NULL, true );
+
 	int mark_scope = scope.len;
 	wire_id current = rt.current;
-	rt.current = none;
+	rt.current = task->sub;
 
 	wire_frame frame;
 	frame.prev = rt.frame;
@@ -2251,6 +2254,7 @@ static bool attempt( wire_task* task ) {
 		say_failed( rt.fault_where, reason );
 		wire_release( &wire_text_type, reason );
 		effects_drop();
+		destroy( task->sub );
 		return true;
 	}
 
@@ -2261,6 +2265,7 @@ static bool attempt( wire_task* task ) {
 	rt.frame = frame.prev;
 	rt.current = current;
 	scope_end( mark_scope );
+	destroy( task->sub );
 	return true;
 }
 
@@ -2293,7 +2298,7 @@ static void run_end( wire_obj* root ) {
 }
 
 static void run( wire_obj* root, wire_action action ) {
-	tasks_push( &tasks, ( wire_task ){ root, root->node, action, NULL, 0, 0 } );
+	tasks_push( &tasks, ( wire_task ){ root, root->node, action, NULL, 0, 0, { UINT32_MAX, 0 } } );
 	run_loop( false );
 	run_end( root );
 }
@@ -2328,7 +2333,7 @@ int wire_resume( void ) {
 int wire_main( const wire_class* cls, wire_action action, int argc, char** argv ) {
 	wire_platform_start( argc, argv );
 	main_root = wire_obj_new( cls, true );
-	tasks_push( &tasks, ( wire_task ){ main_root, main_root->node, action, NULL, 0, 0 } );
+	tasks_push( &tasks, ( wire_task ){ main_root, main_root->node, action, NULL, 0, 0, { UINT32_MAX, 0 } } );
 	return wire_resume();
 }
 

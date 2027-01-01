@@ -339,8 +339,11 @@ __asm__( ".globl __c_longjmp\n.tagtype __c_longjmp i32\n__c_longjmp:\n" );
 
 static struct {
 	wire_val* lines;
+	int64_t head;
 	int64_t len;
 	int64_t cap;
+	int64_t kept;
+	int64_t total;
 	bool eof;
 	bool fresh;
 	wire_waiters waiters;
@@ -353,9 +356,21 @@ static void stdin_calc( wire_obj* self, const wire_val* keys, const wire_val* ne
 	( void ) self;
 	( void ) next;
 	int64_t index = keys[ 0 ].i;
+	int64_t at = index - input.total + input.len;
 
-	if( index >= 0 && index < input.len ) {
-		*out = wire_some_new( &wire_maybe_text_type, input.lines[ index ] );
+	if( index >= 0 && at < input.len ) {
+		if( at < input.head || !input.lines[ at ].box ) {
+			wire_buf reason = { 0 };
+			wire_buf_lit( &reason, "Input line ", 11 );
+			wire_buf_int( &reason, index );
+			wire_buf_lit( &reason, " is gone", 8 );
+			wire_fail( wire_buf_done( &reason ), "stdin" );
+		}
+		*out = wire_some_new( &wire_maybe_text_type, input.lines[ at ] );
+		wire_release( &wire_text_type, input.lines[ at ] );
+		input.lines[ at ].box = NULL;
+		input.kept -= 1;
+		while( input.head < input.len && !input.lines[ input.head ].box ) input.head += 1;
 		return;
 	}
 
@@ -383,11 +398,18 @@ wire_val wire_stdin( int64_t index ) {
 
 static void stdin_line( const char* bytes, size_t len ) {
 	if( len && bytes[ len - 1 ] == '\r' ) len -= 1;
+	if( input.len == input.cap && input.head ) {
+		__builtin_memmove( input.lines, input.lines + input.head, sizeof( wire_val ) * ( size_t ) ( input.len - input.head ) );
+		input.len -= input.head;
+		input.head = 0;
+	}
 	if( input.len == input.cap ) {
 		input.cap = input.cap * 2 + 16;
 		input.lines = wire_grow( input.lines, sizeof( wire_val ) * input.cap );
 	}
 	input.lines[ input.len++ ] = wire_text_raw( bytes, ( int64_t ) len );
+	input.kept += 1;
+	input.total += 1;
 }
 
 #ifdef __wasm__
@@ -448,7 +470,7 @@ int wire_platform_pump( void ) {
 void wire_platform_done( void ) {}
 
 int64_t wire_platform_values( void ) {
-	return input.obj ? input.len + 1 : 0;
+	return input.obj ? input.kept + 1 : 0;
 }
 
 int64_t wire_platform_nodes( void ) {
