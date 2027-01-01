@@ -153,11 +153,13 @@ namespace $ {
 			return 1
 		}
 
-		const out = $node.path.join( root, pack, '-', 'wire', mode )
+		const folder = $node.path.join( root, pack, '-', ... triple ? [ triple ] : [], ... triple && cpu ? [ cpu ] : [] )
+		const out = $node.path.join( folder, 'wire', mode )
+		const exe = triple?.includes( 'windows' ) ? '.exe' : ''
 		$node.fs.mkdirSync( out, { recursive: true } )
 		$node.fs.writeFileSync( $node.path.join( out, 'main.c' ), code )
 
-		const binary = mode === 'test' ? $node.path.join( out, 'test' ) : $node.path.join( root, pack, '-', 'native' )
+		const binary = mode === 'test' ? $node.path.join( out, 'test' + exe ) : $node.path.join( folder, 'native' + exe )
 		const natives = $wire_cli_natives( root, uris, mode ).map( uri => $node.path.join( root, uri ) )
 		const cc = $node.child_process.spawnSync( 'zig', [ 'cc', ... $wire_cli_cc( root, triple, cpu ), '-o', binary, 'main.c', ... natives ], { cwd: out, stdio: 'inherit' } )
 		if( cc.status !== 0 ) return cc.status ?? 1

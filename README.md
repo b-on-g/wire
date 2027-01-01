@@ -12,6 +12,7 @@ wire/demonative/hello/-/native
 wire test wire/shop
 wire c wire/demonative/hello > main.c
 wire build wire/demonative/hello --target x86_64-linux-musl
+wire/demonative/hello/-/x86_64-linux-musl/native
 ```
 
 `build` собирает `<модуль>/-/native` из `action main()` в `.native.wire` самого модуля и печатает путь, `test` собирает тесты в `<модуль>/-/wire/test/test` и запускает их, `c` печатает C. Корень — ближайшая папка с `.meta.tree` вверх от текущей, без неё — текущая, модуль указывается от корня. Модули находятся по `$имя` от корня: `$wire_shop_line` — это `wire/shop/line` или ближайшая существующая папка выше, родительские папки модуля не тянутся, `-` пропускается, `.web.wire` не берётся, `.test.wire` — только в `test`. Код выхода 0, 1 при ошибках проверки (ошибки `файл:строка:столбец текст` в stderr) или сборки, у `test` — код бинаря тестов. Рантайм C берётся из `wire/rt` того же корня: ядро `wire/rt/*.c` кроме `*.test.c` и платформа `wire/rt/posix` или `wire/rt/freestanding`, см. «Платформы». Вместе с ним собираются `*.c` из папок всех модулей программы, см. «C из модулей».
@@ -76,7 +77,7 @@ zig cc -std=c11 -O2 -Iwire/rt -Iwire/rt/posix -o hello main.c wire/rt/rt.c wire/
 
 `build` собирает `-/native` из `action main()` в `.native.wire` самого модуля, `test` собирает и запускает тесты, `c` печатает C.
 
-`build <модуль> --target <zig-target>` кросс-компилирует: `--target x86_64-linux-musl`, `--target x86_64-windows-gnu`, `--target wasm32-freestanding`. `--cpu <zig-cpu>` передаётся в `zig cc` как `-mcpu`, для микроконтроллеров: `--target thumb-freestanding-eabi --cpu cortex_m3`. Тесты после кросс-сборки не запускаются.
+`build <модуль> --target <zig-target>` кросс-компилирует: `--target x86_64-linux-musl`, `--target x86_64-windows-gnu`, `--target wasm32-freestanding`. `--cpu <zig-cpu>` передаётся в `zig cc` как `-mcpu`, для микроконтроллеров: `--target thumb-freestanding-eabi --cpu cortex_m3`. Под хост бинарь ложится в `<модуль>/-/native`, под цель — в свою папку `<модуль>/-/<target>/native`, с `--cpu` — в `<модуль>/-/<target>/<cpu>/native`, у целей `*-windows-*` с `.exe`: `wire/serve/-/x86_64-windows-gnu/native.exe`. C и тесты цели лежат рядом в `<модуль>/-/<target>/wire/<режим>`, поэтому кросс-сборка не затирает сборку под хост и другие цели. Тесты после кросс-сборки не запускаются.
 
 ### Компилятор на wire
 
@@ -160,7 +161,7 @@ wire build wire/bare --target wasm32-freestanding
 
 ```js
 const out = []
-const { instance } = await WebAssembly.instantiate( fs.readFileSync( 'wire/bare/-/native' ), {
+const { instance } = await WebAssembly.instantiate( fs.readFileSync( 'wire/bare/-/wasm32-freestanding/native' ), {
 	env: { write: ( stream, ptr, len ) => out.push( Buffer.from( instance.exports.memory.buffer, ptr, len ).toString() ) },
 } )
 instance.exports.wire_start()

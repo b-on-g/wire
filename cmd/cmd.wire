@@ -292,12 +292,20 @@ object $wire_cmd {
 		return mode == "test" ? "no tests in {module}" : "no action main in {module}/*.native.wire"
 	}
 
+	folder() {
+		return triple == "" ? "{module}/-" : cpu == "" ? "{module}/-/{triple}" : "{module}/-/{triple}/{cpu}"
+	}
+
 	out() {
-		return "{module}/-/wire/{mode}"
+		return "{folder}/wire/{mode}"
+	}
+
+	exe() {
+		return triple.find( "windows" ) != none ? ".exe" : ""
 	}
 
 	binary() {
-		return mode == "test" ? "{out}/test" : "{module}/-/native"
+		return mode == "test" ? "{out}/test{exe}" : "{folder}/native{exe}"
 	}
 
 	runtime() {

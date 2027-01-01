@@ -10,9 +10,9 @@ namespace $ {
 
 		'cli cross compiles with target'() {
 			$mol_assert_equal( $wire_cli([ 'build', 'wire/demonative/hello', '--target', 'x86_64-windows-gnu' ]), 0 )
-			const head = $node.fs.readFileSync( 'wire/demonative/hello/-/native' ).subarray( 0, 2 ).toString( 'latin1' )
+			const head = $node.fs.readFileSync( 'wire/demonative/hello/-/x86_64-windows-gnu/native.exe' ).subarray( 0, 2 ).toString( 'latin1' )
 			$mol_assert_equal( head, 'MZ' )
-			$mol_assert_equal( $wire_cli([ 'build', 'wire/demonative/hello' ]), 0 )
+			$mol_assert_equal( $node.fs.existsSync( 'wire/demonative/hello/-/x86_64-windows-gnu/wire/native/main.c' ), true )
 		},
 
 		'cli prints c'() {

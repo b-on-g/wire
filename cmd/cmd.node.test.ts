@@ -46,9 +46,9 @@ namespace $ {
 		},
 
 		'wire cross compiles with target'() {
-			$mol_assert_equal( run( wire, 'build', '--target', 'x86_64-windows-gnu', 'wire/demonative/hello' ).status, 0 )
-			$mol_assert_equal( $node.fs.readFileSync( 'wire/demonative/hello/-/native' ).subarray( 0, 2 ).toString( 'latin1' ), 'MZ' )
-			$mol_assert_equal( run( wire, 'build', 'wire/demonative/hello' ).status, 0 )
+			$mol_assert_equal( run( wire, 'build', '--target', 'x86_64-windows-gnu', 'wire/demonative/hello' ), { status: 0, stdout: 'wire/demonative/hello/-/x86_64-windows-gnu/native.exe\n', stderr: '' } )
+			$mol_assert_equal( $node.fs.readFileSync( 'wire/demonative/hello/-/x86_64-windows-gnu/native.exe' ).subarray( 0, 2 ).toString( 'latin1' ), 'MZ' )
+			$mol_assert_equal( run( 'wire/demonative/hello/-/native' ).stdout, 'Hello, World!\n' )
 		},
 
 		'wire exits with 1 and errors in stderr'() {
