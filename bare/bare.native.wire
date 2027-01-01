@@ -1,0 +1,49 @@
+object $wire_bare {
+
+	mix( seed: int, step: int ): int
+	action tick(): int
+
+	solid total( next?: int ) {
+		return next ?? 0
+	}
+
+	square( n: int ) {
+		return n * n
+	}
+
+	shown( n: int ) {
+		return "{n}"
+	}
+
+	squares() {
+		return [ 1, 2, 3, 4, 5 ].map( square )
+	}
+
+	ages() {
+		return [ "мила": 7, "ася": 5 ]
+	}
+
+	checked( n: int ) {
+		return n >= 0 ? n : fail( "negative {n}" )
+	}
+
+	action main() {
+		print( "wire без ОС" )
+		print( "квадраты {squares.map( shown ).join( " " )}, сумма {squares.sum}" )
+		print( "дроби {1.5 * 4.0} {0.1 + 0.2} {2.0 / 3.0} {1000000.0 * 3.0}" )
+		print( "словарь {ages.keys.join( ", " )}, ася {ages.get( "ася" ) ?? 0}" )
+		print( "ошибка {failed( checked( -2 ) ) ?? "нет"}, целое {checked( 3 )}" )
+		print( "смесь {mix( 7, 3 )}" )
+		total( 10 )
+		after( step )
+	}
+
+	action step() {
+		total( total + tick() )
+		print( "итог {total}" )
+		if total < 13 {
+			after( step )
+		}
+	}
+
+}
