@@ -1,70 +1,66 @@
-#define _DEFAULT_SOURCE
 #include "rt.h"
 #include "hamt.h"
+#include "platform.h"
 
-#include <errno.h>
-
-#ifdef _WIN32
-#include <io.h>
-#include <process.h>
-#else
-#include <arpa/inet.h>
-#include <dirent.h>
-#include <fcntl.h>
-#include <netinet/in.h>
-#include <netinet/tcp.h>
-#include <poll.h>
-#include <pthread.h>
-#include <signal.h>
-#include <stdatomic.h>
-#include <strings.h>
-#include <sys/socket.h>
-#include <sys/wait.h>
-#include <unistd.h>
-#ifdef __linux__
-#include <sys/eventfd.h>
-#endif
-#endif
-
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#define memcpy __builtin_memcpy
+#define memmove __builtin_memmove
+#define memset __builtin_memset
+#define memcmp __builtin_memcmp
+#define strlen __builtin_strlen
 
 int64_t wire_live = 0;
 int wire_failures = 0;
 
-static const wire_type text_type = { WIRE_TEXT, NULL, 0, NULL };
-static const wire_type int_type = { WIRE_INT, NULL, 0, NULL };
-static const wire_type maybe_text_type = { WIRE_MAYBE, &text_type, 0, NULL };
-static const wire_type list_text_type = { WIRE_LIST, &text_type, 0, NULL };
-static const wire_type maybe_list_text_type = { WIRE_MAYBE, &list_text_type, 0, NULL };
+const wire_type wire_text_type = { WIRE_TEXT, NULL, 0, NULL };
+const wire_type wire_int_type = { WIRE_INT, NULL, 0, NULL };
+const wire_type wire_maybe_text_type = { WIRE_MAYBE, &wire_text_type, 0, NULL };
+const wire_type wire_list_text_type = { WIRE_LIST, &wire_text_type, 0, NULL };
+const wire_type wire_maybe_list_text_type = { WIRE_MAYBE, &wire_list_text_type, 0, NULL };
 
-static void fail( const char* message ) {
-	fflush( stdout );
-	fprintf( stderr, "$wire: %s\n", message );
-	abort();
+static void say( int stream, const char* text ) {
+	wire_out( stream, text, strlen( text ) );
 }
 
-static void* grow( void* data, size_t size ) {
-	void* next = realloc( data, size );
-	if( !next && size ) fail( "out of memory" );
+static int int_text( char* chunk, int64_t value ) {
+	char digits[ 20 ];
+	uint64_t rest = value < 0 ? 0 - ( uint64_t ) value : ( uint64_t ) value;
+	int len = 0;
+	int size = 0;
+	do {
+		digits[ len++ ] = ( char ) ( '0' + rest % 10 );
+		rest /= 10;
+	} while( rest );
+	if( value < 0 ) chunk[ size++ ] = '-';
+	while( len ) chunk[ size++ ] = digits[ --len ];
+	return size;
+}
+
+static void say_int( int stream, int64_t value ) {
+	char chunk[ 24 ];
+	wire_out( stream, chunk, int_text( chunk, value ) );
+}
+
+_Noreturn void wire_panic( const char* message ) {
+	say( 2, "$wire: " );
+	say( 2, message );
+	say( 2, "\n" );
+	wire_halt( -1 );
+}
+
+void* wire_grow( void* data, size_t size ) {
+	void* next = wire_mem_grow( data, size );
+	if( !next && size ) wire_panic( "out of memory" );
 	return next;
 }
 
-enum { POOL_STEP = 16, POOL_MAX = 512, POOL_CHUNK = 1 << 18 };
-
-typedef struct {
-	void* free[ POOL_MAX / POOL_STEP + 1 ];
-	char* chunk;
-	size_t left;
-} wire_slab;
+enum { POOL_STEP = WIRE_POOL_STEP, POOL_MAX = WIRE_POOL_MAX, POOL_CHUNK = WIRE_POOL_CHUNK };
 
 static wire_slab pool;
 
-static void* slab_alloc( wire_slab* slab, size_t size ) {
+void* wire_slab_alloc( wire_slab* slab, size_t size ) {
 	if( size > POOL_MAX ) {
-		void* block = malloc( size );
-		if( !block ) fail( "out of memory" );
+		void* block = wire_mem_alloc( size );
+		if( !block ) wire_panic( "out of memory" );
 		return block;
 	}
 
@@ -77,8 +73,8 @@ static void* slab_alloc( wire_slab* slab, size_t size ) {
 
 	size_t bytes = index * POOL_STEP;
 	if( slab->left < bytes ) {
-		slab->chunk = malloc( POOL_CHUNK );
-		if( !slab->chunk ) fail( "out of memory" );
+		slab->chunk = wire_mem_alloc( POOL_CHUNK );
+		if( !slab->chunk ) wire_panic( "out of memory" );
 		slab->left = POOL_CHUNK;
 	}
 	block = slab->chunk;
@@ -87,10 +83,10 @@ static void* slab_alloc( wire_slab* slab, size_t size ) {
 	return block;
 }
 
-static void slab_free( wire_slab* slab, void* block, size_t size ) {
+void wire_slab_free( wire_slab* slab, void* block, size_t size ) {
 	if( !block ) return;
 	if( size > POOL_MAX ) {
-		free( block );
+		wire_mem_free( block );
 		return;
 	}
 	size_t index = ( size + POOL_STEP - 1 ) / POOL_STEP;
@@ -99,17 +95,17 @@ static void slab_free( wire_slab* slab, void* block, size_t size ) {
 }
 
 void* wire_pool_alloc( size_t size ) {
-	return slab_alloc( &pool, size );
+	return wire_slab_alloc( &pool, size );
 }
 
 void wire_pool_free( void* block, size_t size ) {
-	slab_free( &pool, block, size );
+	wire_slab_free( &pool, block, size );
 }
 
 static void* pool_grow( void* block, size_t old, size_t size ) {
 	if( old > POOL_MAX && size > POOL_MAX ) {
-		void* next = realloc( block, size );
-		if( !next ) fail( "out of memory" );
+		void* next = wire_mem_grow( block, size );
+		if( !next ) wire_panic( "out of memory" );
 		return next;
 	}
 	if( ( old + POOL_STEP - 1 ) / POOL_STEP == ( size + POOL_STEP - 1 ) / POOL_STEP ) return block;
@@ -170,7 +166,7 @@ void wire_free( wire_box* box ) {
 		}
 
 		case WIRE_TEXT:
-			free( ( ( wire_text* ) value.box )->marks );
+			wire_mem_free( ( ( wire_text* ) value.box )->marks );
 			break;
 
 		case WIRE_DICT:
@@ -199,7 +195,7 @@ static struct {
 static int hold( const wire_type* type, wire_val value, void* raw ) {
 	if( scope.len == scope.cap ) {
 		scope.cap = scope.cap * 2 + 64;
-		scope.items = grow( scope.items, sizeof( wire_held ) * scope.cap );
+		scope.items = wire_grow( scope.items, sizeof( wire_held ) * scope.cap );
 	}
 	scope.items[ scope.len ] = ( wire_held ){ type, value, raw };
 	return scope.len++;
@@ -208,7 +204,7 @@ static int hold( const wire_type* type, wire_val value, void* raw ) {
 static void scope_end( int mark ) {
 	while( scope.len > mark ) {
 		wire_held held = scope.items[ --scope.len ];
-		if( held.raw ) free( held.raw );
+		if( held.raw ) wire_mem_free( held.raw );
 		else wire_release( held.type, held.value );
 	}
 }
@@ -269,19 +265,19 @@ bool wire_eq( const wire_type* type, wire_val left, wire_val right ) {
 }
 
 static wire_text* text_new( int64_t len ) {
-	wire_text* text = value_alloc( sizeof( wire_text ) + len + 1, &text_type );
+	wire_text* text = value_alloc( sizeof( wire_text ) + len + 1, &wire_text_type );
 	text->len = len;
 	return text;
 }
 
-static wire_val text_raw( const char* bytes, int64_t len ) {
+wire_val wire_text_raw( const char* bytes, int64_t len ) {
 	wire_text* text = text_new( len );
 	memcpy( text->bytes, bytes, len );
 	return ( wire_val ){ .box = &text->head };
 }
 
-static wire_val text_temp( const char* bytes, int64_t len ) {
-	return wire_keep( &text_type, text_raw( bytes, len ) );
+wire_val wire_text_temp( const char* bytes, int64_t len ) {
+	return wire_keep( &wire_text_type, wire_text_raw( bytes, len ) );
 }
 
 static struct {
@@ -308,9 +304,9 @@ wire_val wire_text_lit( const char* bytes, int64_t len ) {
 		wire_val* texts = lits.texts;
 		uint32_t cap = lits.cap;
 		lits.cap = cap ? cap * 2 : 64;
-		lits.keys = calloc( lits.cap, sizeof( char* ) );
-		lits.texts = grow( NULL, sizeof( wire_val ) * lits.cap );
-		if( !lits.keys ) fail( "out of memory" );
+		lits.keys = wire_grow( NULL, sizeof( char* ) * lits.cap );
+		memset( lits.keys, 0, sizeof( char* ) * lits.cap );
+		lits.texts = wire_grow( NULL, sizeof( wire_val ) * lits.cap );
 		for( uint32_t j = 0; j < cap; ++j ) {
 			if( !keys[ j ] ) continue;
 			uint32_t i = lit_slot( keys[ j ] );
@@ -318,11 +314,11 @@ wire_val wire_text_lit( const char* bytes, int64_t len ) {
 			lits.keys[ i ] = keys[ j ];
 			lits.texts[ i ] = texts[ j ];
 		}
-		free( keys );
-		free( texts );
+		wire_mem_free( keys );
+		wire_mem_free( texts );
 	}
 
-	wire_val text = text_raw( bytes, len );
+	wire_val text = wire_text_raw( bytes, len );
 	wire_live -= 1;
 	uint32_t i = lit_slot( bytes );
 	while( lits.keys[ i ] ) i = ( i + 1 ) & ( lits.cap - 1 );
@@ -332,13 +328,17 @@ wire_val wire_text_lit( const char* bytes, int64_t len ) {
 	return text;
 }
 
+wire_val wire_text_c( const char* bytes ) {
+	return wire_text_temp( bytes ? bytes : "", bytes ? ( int64_t ) strlen( bytes ) : 0 );
+}
+
 wire_val wire_text_cat( wire_val left, wire_val right ) {
 	wire_text* a = ( wire_text* ) left.box;
 	wire_text* b = ( wire_text* ) right.box;
 	wire_text* text = text_new( a->len + b->len );
 	memcpy( text->bytes, a->bytes, a->len );
 	memcpy( text->bytes + a->len, b->bytes, b->len );
-	return wire_keep( &text_type, ( wire_val ){ .box = &text->head } );
+	return wire_keep( &wire_text_type, ( wire_val ){ .box = &text->head } );
 }
 
 int wire_text_cmp( wire_val left, wire_val right ) {
@@ -372,7 +372,7 @@ enum { MARK_STEP = 64, MARK_FROM = 256 };
 static int64_t* text_marks( wire_text* text ) {
 	if( text->marks ) return text->marks;
 	int64_t cap = text->len / MARK_STEP + 2;
-	int64_t* marks = grow( NULL, sizeof( int64_t ) * ( cap + 1 ) );
+	int64_t* marks = wire_grow( NULL, sizeof( int64_t ) * ( cap + 1 ) );
 	int64_t count = 0;
 	int64_t seen = 0;
 	for( int64_t i = 0; i < text->len; ++i ) {
@@ -444,7 +444,7 @@ wire_val wire_text_trim( wire_val text ) {
 	int64_t to = own->len;
 	while( from < to && blank( own->bytes[ from ] ) ) from += 1;
 	while( to > from && blank( own->bytes[ to - 1 ] ) ) to -= 1;
-	return text_temp( own->bytes + from, to - from );
+	return wire_text_temp( own->bytes + from, to - from );
 }
 
 wire_val wire_text_slice( wire_val text, int64_t from, int64_t to ) {
@@ -455,7 +455,7 @@ wire_val wire_text_slice( wire_val text, int64_t from, int64_t to ) {
 	if( to < from ) to = from;
 	int64_t begin = byte_at( own, from );
 	int64_t end = byte_at( own, to );
-	return text_temp( own->bytes + begin, end - begin );
+	return wire_text_temp( own->bytes + begin, end - begin );
 }
 
 static int64_t search( wire_text* text, wire_text* part, int64_t from ) {
@@ -481,7 +481,7 @@ wire_val wire_text_chars( const wire_type* type, wire_val text ) {
 	while( index < own->len ) {
 		int64_t end = index + 1;
 		while( end < own->len && tail_byte( own->bytes[ end ] ) ) end += 1;
-		wire_list_add( &builder, text_temp( own->bytes + index, end - index ) );
+		wire_list_add( &builder, wire_text_temp( own->bytes + index, end - index ) );
 		index = end;
 	}
 	return wire_list_end( &builder );
@@ -506,7 +506,7 @@ wire_val wire_text_split( const wire_type* type, wire_val text, wire_val separat
 	while( true ) {
 		int64_t found = search( own, sep, from );
 		int64_t end = found < 0 ? own->len : found;
-		wire_list_add( &builder, text_temp( own->bytes + from, end - from ) );
+		wire_list_add( &builder, wire_text_temp( own->bytes + from, end - from ) );
 		if( found < 0 ) break;
 		from = found + sep->len;
 	}
@@ -516,18 +516,27 @@ wire_val wire_text_split( const wire_type* type, wire_val text, wire_val separat
 wire_val wire_text_int( const wire_type* type, wire_val text ) {
 	wire_text* own = ( wire_text* ) text.box;
 	if( !own->len || blank( own->bytes[ 0 ] ) ) return ( wire_val ){ .box = NULL };
-	char* end = NULL;
-	long long value = strtoll( own->bytes, &end, 10 );
-	bool whole = end == own->bytes + own->len;
-	if( !whole ) return ( wire_val ){ .box = NULL };
-	return wire_some_new( type, ( wire_val ){ .i = value } );
+	const char* at = own->bytes;
+	const char* end = at + own->len;
+	while( at < end && ( *at == ' ' || ( *at >= '\t' && *at <= '\r' ) ) ) at += 1;
+	bool minus = at < end && *at == '-';
+	if( at < end && ( *at == '-' || *at == '+' ) ) at += 1;
+	if( at == end ) return ( wire_val ){ .box = NULL };
+	uint64_t limit = minus ? ( uint64_t ) INT64_MAX + 1 : ( uint64_t ) INT64_MAX;
+	uint64_t value = 0;
+	for( ; at < end; ++at ) {
+		if( *at < '0' || *at > '9' ) return ( wire_val ){ .box = NULL };
+		uint64_t digit = ( uint64_t ) ( *at - '0' );
+		value = value > ( limit - digit ) / 10 ? limit : value * 10 + digit;
+	}
+	return wire_some_new( type, ( wire_val ){ .i = minus ? ( int64_t ) ( 0 - value ) : ( int64_t ) value } );
 }
 
 wire_val wire_text_float( const wire_type* type, wire_val text ) {
 	wire_text* own = ( wire_text* ) text.box;
 	if( !own->len || blank( own->bytes[ 0 ] ) ) return ( wire_val ){ .box = NULL };
-	char* end = NULL;
-	double value = strtod( own->bytes, &end );
+	const char* end = NULL;
+	double value = wire_float_parse( own->bytes, &end );
 	bool whole = end == own->bytes + own->len;
 	if( !whole ) return ( wire_val ){ .box = NULL };
 	return wire_some_new( type, ( wire_val ){ .f = value } );
@@ -536,21 +545,20 @@ wire_val wire_text_float( const wire_type* type, wire_val text ) {
 void wire_buf_lit( wire_buf* buf, const char* bytes, int64_t len ) {
 	if( buf->len + len > buf->cap ) {
 		buf->cap = ( buf->len + len ) * 2 + 16;
-		buf->data = grow( buf->data, buf->cap );
+		buf->data = wire_grow( buf->data, buf->cap );
 	}
 	memcpy( buf->data + buf->len, bytes, len );
 	buf->len += len;
 }
 
 void wire_buf_int( wire_buf* buf, int64_t value ) {
-	char chunk[ 32 ];
-	int len = snprintf( chunk, sizeof chunk, "%lld", ( long long ) value );
-	wire_buf_lit( buf, chunk, len );
+	char chunk[ 24 ];
+	wire_buf_lit( buf, chunk, int_text( chunk, value ) );
 }
 
 void wire_buf_float( wire_buf* buf, double value ) {
 	char chunk[ 64 ];
-	int len = snprintf( chunk, sizeof chunk, "%g", value );
+	int len = wire_float_format( chunk, sizeof chunk, value );
 	wire_buf_lit( buf, chunk, len );
 }
 
@@ -565,8 +573,8 @@ void wire_buf_text( wire_buf* buf, wire_val text ) {
 }
 
 wire_val wire_buf_done( wire_buf* buf ) {
-	wire_val text = text_temp( buf->data ? buf->data : "", buf->len );
-	free( buf->data );
+	wire_val text = wire_text_temp( buf->data ? buf->data : "", buf->len );
+	wire_mem_free( buf->data );
 	*buf = ( wire_buf ){ 0 };
 	return text;
 }
@@ -825,7 +833,7 @@ static int key_cmp( const wire_type* type, wire_val left, wire_val right ) {
 		case WIRE_INT: return left.i < right.i ? -1 : left.i > right.i;
 		case WIRE_FLOAT: return left.f < right.f ? -1 : left.f > right.f;
 		case WIRE_TEXT: return wire_text_cmp( left, right );
-		default: fail( "unsortable key" );
+		default: wire_panic( "unsortable key" );
 	}
 	return 0;
 }
@@ -833,8 +841,8 @@ static int key_cmp( const wire_type* type, wire_val left, wire_val right ) {
 wire_val wire_list_sort( const wire_type* type, wire_val list, wire_obj* owner, const wire_member* member ) {
 	wire_list* own = ( wire_list* ) list.box;
 	int64_t len = own->len;
-	wire_val* keys = grow( NULL, sizeof( wire_val ) * ( len + 1 ) );
-	int64_t* order = grow( NULL, sizeof( int64_t ) * ( len + 1 ) );
+	wire_val* keys = wire_grow( NULL, sizeof( wire_val ) * ( len + 1 ) );
+	int64_t* order = wire_grow( NULL, sizeof( int64_t ) * ( len + 1 ) );
 	hold( NULL, ( wire_val ){ 0 }, keys );
 	hold( NULL, ( wire_val ){ 0 }, order );
 
@@ -981,7 +989,7 @@ typedef struct {
 
 static const wire_id none = { UINT32_MAX, 0 };
 
-enum { PAGE_BITS = 10, PAGE_SIZE = 1 << PAGE_BITS };
+enum { PAGE_BITS = WIRE_PAGE_BITS, PAGE_SIZE = 1 << PAGE_BITS };
 
 static struct {
 	wire_node** pages;
@@ -1020,7 +1028,7 @@ static wire_node* get( wire_id id ) {
 
 static wire_node* node_of( wire_id id ) {
 	wire_node* node = get( id );
-	if( !node ) fail( "access to destroyed node" );
+	if( !node ) wire_panic( "access to destroyed node" );
 	return node;
 }
 
@@ -1036,12 +1044,12 @@ static void ids_push( wire_ids* ids, wire_id id ) {
 			return;
 		}
 		wire_id one = ids->one;
-		ids->items = grow( NULL, sizeof( wire_id ) * 4 );
+		ids->items = wire_grow( NULL, sizeof( wire_id ) * 4 );
 		ids->items[ 0 ] = one;
 		ids->cap = 4;
 	} else if( ids->len == ids->cap ) {
 		ids->cap = ids->cap * 2;
-		ids->items = grow( ids->items, sizeof( wire_id ) * ids->cap );
+		ids->items = wire_grow( ids->items, sizeof( wire_id ) * ids->cap );
 	}
 	ids->items[ ids->len++ ] = id;
 }
@@ -1064,12 +1072,12 @@ static void links_push( wire_links* links, wire_link link ) {
 			return;
 		}
 		wire_link one = links->one;
-		links->items = grow( NULL, sizeof( wire_link ) * 4 );
+		links->items = wire_grow( NULL, sizeof( wire_link ) * 4 );
 		links->items[ 0 ] = one;
 		links->cap = 4;
 	} else if( links->len == links->cap ) {
 		links->cap = links->cap * 2;
-		links->items = grow( links->items, sizeof( wire_link ) * links->cap );
+		links->items = wire_grow( links->items, sizeof( wire_link ) * links->cap );
 	}
 	links->items[ links->len++ ] = link;
 }
@@ -1107,7 +1115,7 @@ static void pubs_cut( wire_node* sub, uint32_t at ) {
 }
 
 static void ids_free( wire_ids* ids ) {
-	if( ids->cap ) free( ids->items );
+	if( ids->cap ) wire_mem_free( ids->items );
 	*ids = ( wire_ids ){ 0 };
 }
 
@@ -1127,8 +1135,8 @@ static wire_id alloc( wire_node_kind kind, const wire_id* owner, bool root ) {
 	} else {
 		if( rt.len == rt.cap ) {
 			uint32_t pages = rt.cap >> PAGE_BITS;
-			rt.pages = grow( rt.pages, sizeof( wire_node* ) * ( pages + 1 ) );
-			rt.pages[ pages ] = grow( NULL, sizeof( wire_node ) * PAGE_SIZE );
+			rt.pages = wire_grow( rt.pages, sizeof( wire_node* ) * ( pages + 1 ) );
+			rt.pages[ pages ] = wire_grow( NULL, sizeof( wire_node ) * PAGE_SIZE );
 			rt.cap += PAGE_SIZE;
 		}
 		idx = rt.len++;
@@ -1373,8 +1381,8 @@ wire_val wire_dict_keys( const wire_type* type, wire_val dict ) {
 	const wire_type* key_type = type->item;
 	int64_t len = own->len;
 
-	wire_val* keys = grow( NULL, sizeof( wire_val ) * 2 * ( len + 1 ) );
-	wire_val* spare = grow( NULL, sizeof( wire_val ) * 2 * ( len + 1 ) );
+	wire_val* keys = wire_grow( NULL, sizeof( wire_val ) * 2 * ( len + 1 ) );
+	wire_val* spare = wire_grow( NULL, sizeof( wire_val ) * 2 * ( len + 1 ) );
 	wire_hamt_pairs( own->root, spare );
 	for( int64_t i = 0; i < len; ++i ) keys[ i ] = spare[ 2 * i ];
 
@@ -1395,8 +1403,8 @@ wire_val wire_dict_keys( const wire_type* type, wire_val dict ) {
 	wire_list_builder builder;
 	wire_list_begin( &builder, type );
 	for( int64_t i = 0; i < len; ++i ) wire_list_add( &builder, keys[ i ] );
-	free( keys );
-	free( spare );
+	wire_mem_free( keys );
+	wire_mem_free( spare );
 	return wire_list_end( &builder );
 }
 
@@ -1419,8 +1427,8 @@ static void index_put( wire_map* map, uint64_t hash, int entry ) {
 }
 
 static void index_rebuild( wire_map* map, const wire_member* member, int cap ) {
-	free( map->index );
-	map->index = malloc( sizeof( int32_t ) * cap );
+	wire_mem_free( map->index );
+	map->index = wire_mem_alloc( sizeof( int32_t ) * cap );
 	for( int i = 0; i < cap; ++i ) map->index[ i ] = SLOT_EMPTY;
 	map->index_cap = cap;
 	map->index_used = 0;
@@ -1446,7 +1454,7 @@ static int map_find( wire_map* map, const wire_member* member, const wire_val* k
 static void map_add( wire_map* map, const wire_member* member, wire_entry entry ) {
 	if( map->len == map->cap ) {
 		map->cap = map->cap * 2 + 4;
-		map->items = grow( map->items, sizeof( wire_entry ) * map->cap );
+		map->items = wire_grow( map->items, sizeof( wire_entry ) * map->cap );
 	}
 	map->items[ map->len ] = entry;
 	if( ( map->index_used + 1 ) * 2 > map->index_cap ) {
@@ -1511,10 +1519,10 @@ static void fault_put( uint32_t idx, wire_val error, const char* where ) {
 		wire_fault* old = faults.items;
 		uint32_t cap = faults.cap;
 		faults.cap = cap ? cap * 2 : 16;
-		faults.items = grow( NULL, sizeof( wire_fault ) * faults.cap );
+		faults.items = wire_grow( NULL, sizeof( wire_fault ) * faults.cap );
 		for( uint32_t i = 0; i < faults.cap; ++i ) faults.items[ i ].idx = UINT32_MAX;
 		for( uint32_t i = 0; i < cap; ++i ) if( old[ i ].idx != UINT32_MAX ) fault_place( old[ i ] );
-		free( old );
+		wire_mem_free( old );
 	}
 	fault_place( ( wire_fault ){ idx, error, where } );
 	faults.len += 1;
@@ -1522,7 +1530,7 @@ static void fault_put( uint32_t idx, wire_val error, const char* where ) {
 
 static void fault_drop( uint32_t idx ) {
 	wire_fault* fault = fault_of( idx );
-	wire_release( &text_type, fault->error );
+	wire_release( &wire_text_type, fault->error );
 	uint32_t mask = faults.cap - 1;
 	uint32_t hole = ( uint32_t ) ( fault - faults.items );
 	faults.items[ hole ].idx = UINT32_MAX;
@@ -1557,7 +1565,7 @@ static void destroy( wire_id id ) {
 
 	if( rt.free_len == rt.free_cap ) {
 		rt.free_cap = rt.free_cap * 2 + 64;
-		rt.free = grow( rt.free, sizeof( uint32_t ) * rt.free_cap );
+		rt.free = wire_grow( rt.free, sizeof( uint32_t ) * rt.free_cap );
 	}
 	rt.free[ rt.free_len++ ] = id.idx;
 
@@ -1590,19 +1598,19 @@ static void destroy( wire_id id ) {
 		if( keys ) {
 			map_remove( obj, map, member, id, keys );
 			for( int i = 0; i < member->keys; ++i ) wire_release( member->key_types[ i ], keys[ i ] );
-			if( member->keys > 1 ) free( keys );
+			if( member->keys > 1 ) wire_mem_free( keys );
 		}
 	} else {
 		obj->dead = true;
 		for( int i = 0; i < obj->captured_len; ++i ) wire_release( obj->captured_types[ i ], obj->captured[ i ] );
 		wire_pool_free( obj->captured, sizeof( wire_val ) * ( obj->captured_len + 1 ) );
 		for( int i = 0; i < obj->cls->maps; ++i ) {
-			free( obj->maps[ i ].items );
-			free( obj->maps[ i ].index );
+			wire_mem_free( obj->maps[ i ].items );
+			wire_mem_free( obj->maps[ i ].index );
 		}
 		if( rt.garbage_len == rt.garbage_cap ) {
 			rt.garbage_cap = rt.garbage_cap * 2 + 16;
-			rt.garbage = grow( rt.garbage, sizeof( wire_obj* ) * rt.garbage_cap );
+			rt.garbage = wire_grow( rt.garbage, sizeof( wire_obj* ) * rt.garbage_cap );
 		}
 		rt.garbage[ rt.garbage_len++ ] = obj;
 	}
@@ -1667,21 +1675,45 @@ static bool owning( const wire_type* type, wire_val value, wire_id* kid ) {
 }
 
 void wire_wait( void ) {
-	if( !rt.frame ) fail( "wait outside of task" );
+	if( !rt.frame ) wire_panic( "wait outside of task" );
 	WIRE_LONGJMP( rt.frame->jump, 1 );
+}
+
+void wire_wait_on( wire_waiters* waiters ) {
+	if( waiters->len == waiters->cap ) {
+		waiters->cap = waiters->cap * 2 + 8;
+		waiters->items = wire_grow( waiters->items, sizeof( wire_id ) * waiters->cap );
+	}
+	waiters->items[ waiters->len++ ] = rt.current;
+	wire_wait();
+}
+
+void wire_wake_all( wire_waiters* waiters ) {
+	wire_waiters all = *waiters;
+	*waiters = ( wire_waiters ){ 0 };
+	for( int i = 0; i < all.len; ++i ) mark( all.items[ i ], STALE );
+	wire_mem_free( all.items );
+}
+
+static void say_failed( const char* where, wire_val reason ) {
+	wire_text* text = ( wire_text* ) reason.box;
+	say( 2, "failed at " );
+	say( 2, where );
+	say( 2, ": " );
+	wire_out( 2, text->bytes, ( size_t ) text->len );
+	say( 2, "\n" );
 }
 
 static _Noreturn void fault_raise( void ) {
 	if( !rt.frame ) {
-		fflush( stdout );
-		fprintf( stderr, "failed at %s: %.*s\n", rt.fault_where, ( int ) ( ( wire_text* ) rt.fault.box )->len, ( ( wire_text* ) rt.fault.box )->bytes );
-		exit( 1 );
+		say_failed( rt.fault_where, rt.fault );
+		wire_halt( 1 );
 	}
 	WIRE_LONGJMP( rt.frame->jump, 2 );
 }
 
 _Noreturn void wire_fail( wire_val reason, const char* where ) {
-	wire_retain( &text_type, reason );
+	wire_retain( &wire_text_type, reason );
 	rt.fault = reason;
 	rt.fault_where = where;
 	fault_raise();
@@ -1713,7 +1745,7 @@ wire_val wire_trap_catch( wire_trap* trap, const wire_type* type ) {
 	if( !rt.fault.box ) wire_wait();
 	wire_val reason = fault_take();
 	wire_val out = wire_some_new( type, reason );
-	wire_release( &text_type, reason );
+	wire_release( &wire_text_type, reason );
 	return out;
 }
 
@@ -1749,12 +1781,12 @@ static void calc( wire_id id, const wire_val* next ) {
 		node->waiting = false;
 		wire_val reason = fault_take();
 		wire_fault* old = node->failed ? fault_of( id.idx ) : NULL;
-		bool changed = !old || !wire_eq( &text_type, old->error, reason );
+		bool changed = !old || !wire_eq( &wire_text_type, old->error, reason );
 		if( node->has_value ) wire_release( member->type, node->value );
 		node->has_value = false;
 		node->failed = true;
 		if( old ) {
-			wire_release( &text_type, old->error );
+			wire_release( &wire_text_type, old->error );
 			old->error = reason;
 			old->where = rt.fault_where;
 		} else fault_put( id.idx, reason, rt.fault_where );
@@ -1866,7 +1898,7 @@ static bool keys_eq( const wire_member* member, const wire_val* left, const wire
 }
 
 wire_val wire_read( wire_obj* obj, const wire_member* member, const wire_val* keys, const wire_val* next ) {
-	if( obj->dead ) fail( "access to destroyed object" );
+	if( obj->dead ) wire_panic( "access to destroyed object" );
 
 	if( member->pure && !next ) {
 		wire_val out;
@@ -1885,7 +1917,7 @@ wire_val wire_read( wire_obj* obj, const wire_member* member, const wire_val* ke
 		if( !get( id ) ) {
 			id = alloc( NODE_ATOM, &owner, false );
 			wire_node* node = node_of( id );
-			wire_val* copy = member->keys == 1 ? &node->key : grow( NULL, sizeof( wire_val ) * member->keys );
+			wire_val* copy = member->keys == 1 ? &node->key : wire_grow( NULL, sizeof( wire_val ) * member->keys );
 			for( int i = 0; i < member->keys; ++i ) {
 				copy[ i ] = keys[ i ];
 				wire_retain( member->key_types[ i ], copy[ i ] );
@@ -1927,801 +1959,6 @@ wire_val wire_read( wire_obj* obj, const wire_member* member, const wire_val* ke
 	wire_retain( member->type, node->value );
 	return wire_keep( member->type, node->value );
 }
-
-static struct {
-	wire_val* lines;
-	int64_t len;
-	int64_t cap;
-	bool eof;
-	wire_ids waiters;
-	wire_obj* obj;
-} input;
-
-static void stdin_calc( wire_obj* self, const wire_val* keys, const wire_val* next, wire_val* out ) {
-	( void ) self;
-	( void ) next;
-	int64_t index = keys[ 0 ].i;
-
-	if( index >= 0 && index < input.len ) {
-		*out = wire_some_new( &maybe_text_type, input.lines[ index ] );
-		return;
-	}
-
-	if( index < 0 || input.eof ) {
-		*out = ( wire_val ){ .box = NULL };
-		return;
-	}
-
-	ids_push( &input.waiters, rt.current );
-	wire_wait();
-}
-
-static const wire_type* const stdin_keys[] = { &int_type };
-static const wire_member stdin_member = { "stdin", &maybe_text_type, false, 1, stdin_keys, stdin_calc, 0 };
-static const wire_class stdin_class = { "$wire_stdin", 0, 1, 0 };
-
-static void stdin_ensure( void ) {
-	if( !input.obj ) input.obj = wire_obj_new( &stdin_class, true );
-}
-
-wire_val wire_stdin( int64_t index ) {
-	stdin_ensure();
-	wire_val key = { .i = index };
-	return wire_read( input.obj, &stdin_member, &key, NULL );
-}
-
-static struct {
-	char* data;
-	size_t len;
-	size_t cap;
-	size_t pos;
-} inbuf;
-
-static bool stdin_fill( void ) {
-	if( inbuf.pos ) {
-		memmove( inbuf.data, inbuf.data + inbuf.pos, inbuf.len - inbuf.pos );
-		inbuf.len -= inbuf.pos;
-		inbuf.pos = 0;
-	}
-	if( inbuf.cap - inbuf.len < 4096 ) {
-		inbuf.cap = inbuf.cap * 2 + 65536;
-		inbuf.data = grow( inbuf.data, inbuf.cap );
-	}
-	fflush( stdout );
-	while( true ) {
-#ifdef _WIN32
-		int got = _read( 0, inbuf.data + inbuf.len, ( unsigned ) ( inbuf.cap - inbuf.len ) );
-#else
-		ssize_t got = read( 0, inbuf.data + inbuf.len, inbuf.cap - inbuf.len );
-		if( got < 0 && errno == EINTR ) continue;
-#endif
-		if( got <= 0 ) return false;
-		inbuf.len += ( size_t ) got;
-		return true;
-	}
-}
-
-static void stdin_line( const char* bytes, size_t len ) {
-	if( len && bytes[ len - 1 ] == '\r' ) len -= 1;
-	if( input.len == input.cap ) {
-		input.cap = input.cap * 2 + 16;
-		input.lines = grow( input.lines, sizeof( wire_val ) * input.cap );
-	}
-	input.lines[ input.len++ ] = text_raw( bytes, ( int64_t ) len );
-}
-
-static void stdin_pull( void ) {
-	int64_t before = input.len;
-
-	while( true ) {
-		while( inbuf.pos < inbuf.len ) {
-			char* start = inbuf.data + inbuf.pos;
-			char* end = memchr( start, '\n', inbuf.len - inbuf.pos );
-			if( !end ) break;
-			stdin_line( start, ( size_t ) ( end - start ) );
-			inbuf.pos += ( size_t ) ( end - start ) + 1;
-		}
-		if( input.len > before ) break;
-		if( stdin_fill() ) continue;
-		if( inbuf.len > inbuf.pos ) {
-			stdin_line( inbuf.data + inbuf.pos, inbuf.len - inbuf.pos );
-			inbuf.pos = inbuf.len;
-		} else {
-			input.eof = true;
-		}
-		break;
-	}
-
-	wire_ids waiters = ids_take( &input.waiters );
-	for( int i = 0; i < waiters.len; ++i ) mark( ids_at( &waiters )[ i ], STALE );
-	ids_free( &waiters );
-}
-
-#ifndef _WIN32
-
-typedef struct wire_hop {
-	_Atomic( struct wire_hop* ) next;
-} wire_hop;
-
-typedef struct {
-	_Atomic( wire_hop* ) tail;
-	wire_hop* head;
-	wire_hop stub;
-} wire_queue;
-
-static void queue_init( wire_queue* queue ) {
-	atomic_init( &queue->stub.next, NULL );
-	atomic_init( &queue->tail, &queue->stub );
-	queue->head = &queue->stub;
-}
-
-static void queue_push( wire_queue* queue, wire_hop* item ) {
-	atomic_store_explicit( &item->next, NULL, memory_order_relaxed );
-	wire_hop* prev = atomic_exchange( &queue->tail, item );
-	atomic_store_explicit( &prev->next, item, memory_order_release );
-}
-
-static bool queue_busy( wire_queue* queue ) {
-	return queue->head != &queue->stub || atomic_load( &queue->tail ) != &queue->stub;
-}
-
-static wire_hop* queue_pop( wire_queue* queue ) {
-	wire_hop* head = queue->head;
-	wire_hop* next = atomic_load_explicit( &head->next, memory_order_acquire );
-
-	if( head == &queue->stub ) {
-		if( !next ) return NULL;
-		queue->head = next;
-		head = next;
-		next = atomic_load_explicit( &next->next, memory_order_acquire );
-	}
-
-	if( next ) {
-		queue->head = next;
-		return head;
-	}
-
-	if( head != atomic_load( &queue->tail ) ) return NULL;
-
-	queue_push( queue, &queue->stub );
-	next = atomic_load_explicit( &head->next, memory_order_acquire );
-	if( !next ) return NULL;
-
-	queue->head = next;
-	return head;
-}
-
-typedef struct {
-	int read;
-	int write;
-	atomic_bool armed;
-} wire_wake;
-
-static void fd_nonblock( int fd ) {
-	fcntl( fd, F_SETFL, fcntl( fd, F_GETFL ) | O_NONBLOCK );
-	fcntl( fd, F_SETFD, FD_CLOEXEC );
-}
-
-static void wake_init( wire_wake* wake ) {
-	atomic_init( &wake->armed, false );
-
-#ifdef __linux__
-	wake->read = wake->write = eventfd( 0, EFD_NONBLOCK | EFD_CLOEXEC );
-	if( wake->read < 0 ) fail( "can't create eventfd" );
-#else
-	int fds[ 2 ];
-	if( pipe( fds ) ) fail( "can't create pipe" );
-	fd_nonblock( fds[ 0 ] );
-	fd_nonblock( fds[ 1 ] );
-	wake->read = fds[ 0 ];
-	wake->write = fds[ 1 ];
-#endif
-}
-
-static void wake_kick( wire_wake* wake ) {
-	uint64_t one = 1;
-	ssize_t put = write( wake->write, &one, sizeof one );
-	( void ) put;
-}
-
-static void wake_signal( wire_wake* wake ) {
-	if( atomic_exchange( &wake->armed, false ) ) wake_kick( wake );
-}
-
-static void wake_drain( wire_wake* wake ) {
-	uint64_t sink[ 8 ];
-	while( read( wake->read, sink, sizeof sink ) > 0 ) {}
-}
-
-static void wake_close( wire_wake* wake ) {
-	close( wake->read );
-	if( wake->write != wake->read ) close( wake->write );
-}
-
-typedef struct wire_worker wire_worker;
-
-typedef struct {
-	int fd;
-	bool busy;
-	bool done;
-	char* in;
-	size_t in_len;
-	size_t in_cap;
-	char* out;
-	size_t out_len;
-	size_t out_pos;
-	size_t out_cap;
-} wire_conn;
-
-typedef struct {
-	wire_hop link;
-	wire_worker* worker;
-	wire_conn* conn;
-	char* out;
-	size_t out_len;
-	size_t size;
-	size_t method_len;
-	size_t path_len;
-	size_t body_len;
-	bool keep;
-	char bytes[];
-} wire_msg;
-
-struct wire_worker {
-	pthread_t thread;
-	wire_wake wake;
-	wire_queue outbox;
-	bool dirty;
-	wire_slab slab;
-	wire_conn** conns;
-	int conns_len;
-	int conns_cap;
-	struct pollfd* fds;
-	int fds_cap;
-};
-
-static struct {
-	int listener;
-	wire_msg** reqs;
-	int64_t reqs_base;
-	int64_t reqs_len;
-	int64_t reqs_cap;
-	wire_ids waiters;
-	wire_obj* obj;
-	wire_wake wake;
-	wire_queue inbox;
-	wire_worker* workers;
-	int workers_len;
-	atomic_bool stop;
-} net = { .listener = -1 };
-
-static wire_msg* net_req( int64_t index ) {
-	return index < net.reqs_base ? NULL : net.reqs[ index - net.reqs_base ];
-}
-
-static void net_read( const wire_val* keys, int field, wire_val* out ) {
-	int64_t index = keys[ 0 ].i;
-	wire_msg* msg = index >= 0 && index < net.reqs_base + net.reqs_len ? net_req( index ) : NULL;
-
-	if( msg ) {
-		size_t from = field == 0 ? 0 : field == 1 ? msg->method_len : msg->method_len + msg->path_len;
-		size_t len = field == 0 ? msg->method_len : field == 1 ? msg->path_len : msg->body_len;
-		*out = wire_some_new( &maybe_text_type, text_temp( msg->bytes + from, len ) );
-		return;
-	}
-
-	if( index < 0 || index < net.reqs_base + net.reqs_len || net.listener < 0 ) {
-		*out = ( wire_val ){ .box = NULL };
-		return;
-	}
-
-	ids_push( &net.waiters, rt.current );
-	wire_wait();
-}
-
-static void net_method_calc( wire_obj* self, const wire_val* keys, const wire_val* next, wire_val* out ) {
-	( void ) self;
-	( void ) next;
-	net_read( keys, 0, out );
-}
-
-static void net_path_calc( wire_obj* self, const wire_val* keys, const wire_val* next, wire_val* out ) {
-	( void ) self;
-	( void ) next;
-	net_read( keys, 1, out );
-}
-
-static void net_body_calc( wire_obj* self, const wire_val* keys, const wire_val* next, wire_val* out ) {
-	( void ) self;
-	( void ) next;
-	net_read( keys, 2, out );
-}
-
-static const wire_type* const net_keys[] = { &int_type };
-static const wire_member net_method_member = { "request_method", &maybe_text_type, false, 1, net_keys, net_method_calc, 0 };
-static const wire_member net_path_member = { "request_path", &maybe_text_type, false, 1, net_keys, net_path_calc, 1 };
-static const wire_member net_body_member = { "request_body", &maybe_text_type, false, 1, net_keys, net_body_calc, 2 };
-static const wire_class net_class = { "$wire_net", 0, 3, 0 };
-
-static wire_val net_value( const wire_member* member, int64_t index ) {
-	if( !net.obj ) net.obj = wire_obj_new( &net_class, true );
-	wire_val key = { .i = index };
-	return wire_read( net.obj, member, &key, NULL );
-}
-
-wire_val wire_request_method( int64_t index ) {
-	return net_value( &net_method_member, index );
-}
-
-wire_val wire_request_path( int64_t index ) {
-	return net_value( &net_path_member, index );
-}
-
-wire_val wire_request_body( int64_t index ) {
-	return net_value( &net_body_member, index );
-}
-
-static const char* net_find( const char* data, size_t len, const char* part ) {
-	size_t size = strlen( part );
-	for( size_t i = 0; i + size <= len; ++i ) if( !memcmp( data + i, part, size ) ) return data + i;
-	return NULL;
-}
-
-static bool net_has( const char* data, size_t len, const char* word ) {
-	size_t size = strlen( word );
-	for( size_t i = 0; i + size <= len; ++i ) if( !strncasecmp( data + i, word, size ) ) return true;
-	return false;
-}
-
-typedef struct {
-	const char* method;
-	size_t method_len;
-	const char* path;
-	size_t path_len;
-	const char* body;
-	size_t body_len;
-	bool keep;
-} wire_head;
-
-static size_t net_parse( const char* data, size_t len, wire_head* head ) {
-	const char* end = net_find( data, len, "\r\n\r\n" );
-	if( !end ) return 0;
-
-	size_t top = end - data;
-	const char* eol = net_find( data, top, "\r\n" );
-	const char* first = eol ? eol : end;
-	size_t size = 0;
-	bool close = false;
-	bool alive = false;
-
-	for( const char* line = eol; line && line < end; ) {
-		line += 2;
-		const char* next = net_find( line, end - line, "\r\n" );
-		size_t span = ( next ? next : end ) - line;
-		if( span >= 15 && !strncasecmp( line, "content-length:", 15 ) ) size = strtoul( line + 15, NULL, 10 );
-		if( span >= 11 && !strncasecmp( line, "connection:", 11 ) ) {
-			close = close || net_has( line + 11, span - 11, "close" );
-			alive = alive || net_has( line + 11, span - 11, "keep-alive" );
-		}
-		line = next;
-	}
-
-	if( len < top + 4 + size ) return 0;
-
-	const char* space = memchr( data, ' ', first - data );
-	const char* rest = space ? space + 1 : first;
-	const char* stop = memchr( rest, ' ', first - rest );
-
-	head->method = data;
-	head->method_len = space ? space - data : 0;
-	head->path = rest;
-	head->path_len = ( stop ? stop : first ) - rest;
-	head->body = end + 4;
-	head->body_len = size;
-	head->keep = stop && first - stop >= 9 && !memcmp( stop + 1, "HTTP/1.1", 8 ) ? !close : alive;
-
-	return top + 4 + size;
-}
-
-static int net_head( char* head, size_t cap, int64_t status, int64_t len, bool keep ) {
-	const char* reason = status == 200 ? "OK" : status == 201 ? "Created" : status == 400 ? "Bad Request" : status == 404 ? "Not Found" : status == 405 ? "Method Not Allowed" : status == 500 ? "Internal Server Error" : "Status";
-	return snprintf( head, cap, "HTTP/1.1 %d %s\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: %lld\r\nConnection: %s\r\n\r\n", ( int ) status, reason, ( long long ) len, keep ? "keep-alive" : "close" );
-}
-
-static void conn_put( wire_conn* conn, const char* bytes, size_t len ) {
-	if( conn->out_len + len > conn->out_cap ) {
-		conn->out_cap = ( conn->out_len + len ) * 2 + 1024;
-		conn->out = grow( conn->out, conn->out_cap );
-	}
-	memcpy( conn->out + conn->out_len, bytes, len );
-	conn->out_len += len;
-}
-
-static void conn_flush( wire_conn* conn ) {
-	while( conn->out_pos < conn->out_len ) {
-		ssize_t put = send( conn->fd, conn->out + conn->out_pos, conn->out_len - conn->out_pos, 0 );
-		if( put > 0 ) {
-			conn->out_pos += put;
-			continue;
-		}
-		if( put < 0 && errno == EINTR ) continue;
-		if( put < 0 && ( errno == EAGAIN || errno == EWOULDBLOCK ) ) return;
-		close( conn->fd );
-		conn->fd = -1;
-		return;
-	}
-	conn->out_pos = conn->out_len = 0;
-}
-
-static void net_submit( wire_worker* worker, wire_conn* conn, const wire_head* head ) {
-	size_t size = sizeof( wire_msg ) + head->method_len + head->path_len + head->body_len;
-	wire_msg* msg = slab_alloc( &worker->slab, size );
-
-	msg->worker = worker;
-	msg->conn = conn;
-	msg->out = NULL;
-	msg->out_len = 0;
-	msg->size = size;
-	msg->method_len = head->method_len;
-	msg->path_len = head->path_len;
-	msg->body_len = head->body_len;
-	msg->keep = head->keep;
-	memcpy( msg->bytes, head->method, head->method_len );
-	memcpy( msg->bytes + head->method_len, head->path, head->path_len );
-	memcpy( msg->bytes + head->method_len + head->path_len, head->body, head->body_len );
-
-	conn->busy = true;
-	queue_push( &net.inbox, &msg->link );
-	wake_signal( &net.wake );
-}
-
-static void conn_feed( wire_worker* worker, wire_conn* conn ) {
-	while( !conn->busy && !conn->done && conn->fd >= 0 ) {
-		wire_head head;
-		size_t used = net_parse( conn->in, conn->in_len, &head );
-		if( !used ) return;
-		net_submit( worker, conn, &head );
-		memmove( conn->in, conn->in + used, conn->in_len - used );
-		conn->in_len -= used;
-	}
-}
-
-static void conn_read( wire_worker* worker, wire_conn* conn ) {
-	if( conn->in_cap - conn->in_len < 4096 ) {
-		conn->in_cap = conn->in_cap * 2 + 4096;
-		conn->in = grow( conn->in, conn->in_cap );
-	}
-
-	ssize_t got = recv( conn->fd, conn->in + conn->in_len, conn->in_cap - conn->in_len, 0 );
-	if( got < 0 && ( errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR ) ) return;
-	if( got <= 0 ) {
-		conn->done = true;
-		if( got < 0 ) conn->out_pos = conn->out_len = 0;
-		return;
-	}
-
-	conn->in_len += got;
-	conn_feed( worker, conn );
-}
-
-static void conn_free( wire_worker* worker, wire_conn* conn ) {
-	if( conn->fd >= 0 ) close( conn->fd );
-	free( conn->in );
-	free( conn->out );
-	slab_free( &worker->slab, conn, sizeof( wire_conn ) );
-}
-
-static void worker_accept( wire_worker* worker ) {
-	int fd = accept( net.listener, NULL, NULL );
-	if( fd < 0 ) return;
-
-	fd_nonblock( fd );
-	int on = 1;
-	setsockopt( fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof on );
-#ifdef SO_NOSIGPIPE
-	setsockopt( fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on );
-#endif
-
-	wire_conn* conn = slab_alloc( &worker->slab, sizeof( wire_conn ) );
-	*conn = ( wire_conn ){ .fd = fd };
-
-	if( worker->conns_len == worker->conns_cap ) {
-		worker->conns_cap = worker->conns_cap * 2 + 16;
-		worker->conns = grow( worker->conns, sizeof( wire_conn* ) * worker->conns_cap );
-	}
-	worker->conns[ worker->conns_len++ ] = conn;
-}
-
-static void worker_answers( wire_worker* worker ) {
-	wire_hop* link;
-	while( ( link = queue_pop( &worker->outbox ) ) ) {
-		wire_msg* msg = ( wire_msg* ) link;
-		wire_conn* conn = msg->conn;
-		conn->busy = false;
-		if( conn->fd >= 0 ) {
-			conn_put( conn, msg->out, msg->out_len );
-			if( !msg->keep ) conn->done = true;
-			conn_feed( worker, conn );
-		}
-		free( msg->out );
-		slab_free( &worker->slab, msg, msg->size );
-	}
-}
-
-static void worker_sweep( wire_worker* worker ) {
-	for( int i = worker->conns_len - 1; i >= 0; --i ) {
-		wire_conn* conn = worker->conns[ i ];
-		if( conn->fd >= 0 && conn->out_pos < conn->out_len ) conn_flush( conn );
-		if( conn->busy ) continue;
-		if( conn->fd >= 0 && !( conn->done && conn->out_pos == conn->out_len ) ) continue;
-		conn_free( worker, conn );
-		worker->conns[ i ] = worker->conns[ --worker->conns_len ];
-	}
-}
-
-static void* worker_main( void* arg ) {
-	wire_worker* worker = arg;
-
-	while( !atomic_load( &net.stop ) ) {
-		worker_answers( worker );
-		worker_sweep( worker );
-
-		int count = 2 + worker->conns_len;
-		if( count > worker->fds_cap ) {
-			worker->fds_cap = count * 2;
-			worker->fds = grow( worker->fds, sizeof( struct pollfd ) * worker->fds_cap );
-		}
-
-		struct pollfd* fds = worker->fds;
-		fds[ 0 ] = ( struct pollfd ){ worker->wake.read, POLLIN, 0 };
-		fds[ 1 ] = ( struct pollfd ){ net.listener, POLLIN, 0 };
-		for( int i = 0; i < worker->conns_len; ++i ) {
-			wire_conn* conn = worker->conns[ i ];
-			short events = ( !conn->busy && !conn->done ? POLLIN : 0 ) | ( conn->out_pos < conn->out_len ? POLLOUT : 0 );
-			fds[ i + 2 ] = ( struct pollfd ){ events && conn->fd >= 0 ? conn->fd : -1, events, 0 };
-		}
-
-		atomic_store( &worker->wake.armed, true );
-		int ready = poll( fds, count, queue_busy( &worker->outbox ) ? 0 : -1 );
-		atomic_store( &worker->wake.armed, false );
-		if( ready <= 0 ) continue;
-
-		if( fds[ 0 ].revents ) wake_drain( &worker->wake );
-		if( fds[ 1 ].revents & POLLIN ) worker_accept( worker );
-
-		for( int i = 0; i < count - 2; ++i ) {
-			wire_conn* conn = worker->conns[ i ];
-			if( !fds[ i + 2 ].revents || conn->fd < 0 ) continue;
-			if( fds[ i + 2 ].revents & ( POLLIN | POLLHUP | POLLERR ) && !conn->busy && !conn->done ) conn_read( worker, conn );
-			if( conn->fd >= 0 && conn->out_pos < conn->out_len ) conn_flush( conn );
-		}
-	}
-
-	worker_answers( worker );
-	for( int i = 0; i < worker->conns_len; ++i ) {
-		wire_conn* conn = worker->conns[ i ];
-		if( conn->fd >= 0 && conn->out_pos < conn->out_len ) conn_flush( conn );
-		conn_free( worker, conn );
-	}
-	free( worker->conns );
-	free( worker->fds );
-	return NULL;
-}
-
-static bool net_drain( void ) {
-	bool news = false;
-	wire_hop* link;
-
-	int64_t done = 0;
-	while( done < net.reqs_len && !net.reqs[ done ] ) ++done;
-	if( done >= 64 && done * 2 >= net.reqs_len ) {
-		memmove( net.reqs, net.reqs + done, sizeof( wire_msg* ) * ( net.reqs_len - done ) );
-		net.reqs_len -= done;
-		net.reqs_base += done;
-	}
-
-	while( ( link = queue_pop( &net.inbox ) ) ) {
-		if( net.reqs_len == net.reqs_cap ) {
-			net.reqs_cap = net.reqs_cap * 2 + 16;
-			net.reqs = grow( net.reqs, sizeof( wire_msg* ) * net.reqs_cap );
-		}
-		net.reqs[ net.reqs_len++ ] = ( wire_msg* ) link;
-		news = true;
-	}
-
-	return news;
-}
-
-static void net_flush( void ) {
-	for( int i = 0; i < net.workers_len; ++i ) {
-		wire_worker* worker = &net.workers[ i ];
-		if( !worker->dirty ) continue;
-		worker->dirty = false;
-		wake_signal( &worker->wake );
-	}
-}
-
-static bool net_active( void ) {
-	return net.waiters.len > 0;
-}
-
-static bool net_step( void ) {
-	net_flush();
-
-	bool stdin_ready = false;
-	bool news = net_drain();
-
-	if( !news ) {
-		atomic_store( &net.wake.armed, true );
-		if( !queue_busy( &net.inbox ) ) {
-			struct pollfd fds[ 2 ] = { { net.wake.read, POLLIN, 0 }, { input.waiters.len > 0 ? 0 : -1, POLLIN, 0 } };
-			while( poll( fds, 2, -1 ) < 0 && errno == EINTR ) {}
-			stdin_ready = fds[ 1 ].revents != 0;
-		}
-		atomic_store( &net.wake.armed, false );
-		wake_drain( &net.wake );
-		news = net_drain();
-	}
-
-	if( stdin_ready ) stdin_pull();
-
-	if( news ) {
-		wire_ids waiters = ids_take( &net.waiters );
-		for( int i = 0; i < waiters.len; ++i ) mark( ids_at( &waiters )[ i ], STALE );
-		ids_free( &waiters );
-	}
-
-	return news || stdin_ready;
-}
-
-static void net_done( void ) {
-	if( net.listener >= 0 ) {
-		net_flush();
-		atomic_store( &net.stop, true );
-		for( int i = 0; i < net.workers_len; ++i ) wake_kick( &net.workers[ i ].wake );
-		for( int i = 0; i < net.workers_len; ++i ) pthread_join( net.workers[ i ].thread, NULL );
-
-		net_drain();
-		for( int64_t i = 0; i < net.reqs_len; ++i ) {
-			wire_msg* msg = net.reqs[ i ];
-			if( msg ) slab_free( &msg->worker->slab, msg, msg->size );
-		}
-		net.reqs_base += net.reqs_len;
-		net.reqs_len = 0;
-
-		for( int i = 0; i < net.workers_len; ++i ) {
-			wire_worker* worker = &net.workers[ i ];
-			wire_hop* link;
-			while( ( link = queue_pop( &worker->outbox ) ) ) {
-				wire_msg* msg = ( wire_msg* ) link;
-				free( msg->out );
-				slab_free( &worker->slab, msg, msg->size );
-			}
-			wake_close( &worker->wake );
-		}
-
-		free( net.workers );
-		net.workers = NULL;
-		net.workers_len = 0;
-		wake_close( &net.wake );
-		close( net.listener );
-		net.listener = -1;
-	}
-
-	if( !net.obj ) return;
-	wire_obj_destroy( net.obj );
-	net.obj = NULL;
-}
-
-static int net_threads( void ) {
-	const char* env = getenv( "WIRE_THREADS" );
-	long count = env ? strtol( env, NULL, 10 ) : sysconf( _SC_NPROCESSORS_ONLN );
-	return count < 1 ? 1 : count > 256 ? 256 : ( int ) count;
-}
-
-bool wire_serve( int64_t port ) {
-	if( net.listener >= 0 ) return false;
-
-	signal( SIGPIPE, SIG_IGN );
-	int fd = socket( AF_INET, SOCK_STREAM, 0 );
-	if( fd < 0 ) return false;
-
-	int on = 1;
-	setsockopt( fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on );
-
-	struct sockaddr_in addr = { 0 };
-	addr.sin_family = AF_INET;
-	addr.sin_addr.s_addr = htonl( INADDR_ANY );
-	addr.sin_port = htons( ( uint16_t ) port );
-
-	if( bind( fd, ( struct sockaddr* ) &addr, sizeof addr ) < 0 || listen( fd, 1024 ) < 0 ) {
-		close( fd );
-		return false;
-	}
-
-	fd_nonblock( fd );
-	net.listener = fd;
-	atomic_store( &net.stop, false );
-	wake_init( &net.wake );
-	queue_init( &net.inbox );
-
-	net.workers_len = net_threads();
-	net.workers = grow( NULL, sizeof( wire_worker ) * net.workers_len );
-	memset( net.workers, 0, sizeof( wire_worker ) * net.workers_len );
-
-	for( int i = 0; i < net.workers_len; ++i ) {
-		wire_worker* worker = &net.workers[ i ];
-		wake_init( &worker->wake );
-		queue_init( &worker->outbox );
-	}
-
-	for( int i = 0; i < net.workers_len; ++i ) {
-		if( pthread_create( &net.workers[ i ].thread, NULL, worker_main, &net.workers[ i ] ) ) fail( "can't start network thread" );
-	}
-
-	return true;
-}
-
-bool wire_respond( int64_t index, int64_t status, wire_val body ) {
-	wire_msg* msg = index >= 0 && index < net.reqs_base + net.reqs_len ? net_req( index ) : NULL;
-	if( !msg ) return false;
-
-	wire_worker* worker = msg->worker;
-	wire_text* own = ( wire_text* ) body.box;
-
-	char head[ 256 ];
-	int size = net_head( head, sizeof head, status, own->len, msg->keep );
-	msg->out_len = size + own->len;
-	msg->out = grow( NULL, msg->out_len );
-	memcpy( msg->out, head, size );
-	memcpy( msg->out + size, own->bytes, own->len );
-
-	net.reqs[ index - net.reqs_base ] = NULL;
-	worker->dirty = true;
-	queue_push( &worker->outbox, &msg->link );
-	return true;
-}
-
-#else
-
-static bool net_active( void ) {
-	return false;
-}
-
-static bool net_step( void ) {
-	return false;
-}
-
-static void net_flush( void ) {}
-
-static void net_done( void ) {}
-
-wire_val wire_request_method( int64_t index ) {
-	( void ) index;
-	return ( wire_val ){ .box = NULL };
-}
-
-wire_val wire_request_path( int64_t index ) {
-	return wire_request_method( index );
-}
-
-wire_val wire_request_body( int64_t index ) {
-	return wire_request_method( index );
-}
-
-bool wire_serve( int64_t port ) {
-	( void ) port;
-	return false;
-}
-
-bool wire_respond( int64_t index, int64_t status, wire_val body ) {
-	( void ) index;
-	( void ) status;
-	( void ) body;
-	return false;
-}
-
-#endif
 
 void wire_sync( void ) {
 	reap();
@@ -2787,12 +2024,12 @@ static void reps_put( wire_rep* reps, uint32_t mask, wire_rep item ) {
 static uint32_t effect_rep( uint32_t place ) {
 	if( ( effects.reps_len + 1 ) * 2 > effects.reps_cap ) {
 		uint32_t cap = effects.reps_cap ? effects.reps_cap * 2 : 16;
-		wire_rep* reps = grow( NULL, sizeof( wire_rep ) * cap );
+		wire_rep* reps = wire_grow( NULL, sizeof( wire_rep ) * cap );
 		memset( reps, 0, sizeof( wire_rep ) * cap );
 		for( uint32_t i = 0; i < effects.reps_cap; ++i ) {
 			if( effects.reps[ i ].gen == effects.gen ) reps_put( reps, cap - 1, effects.reps[ i ] );
 		}
-		free( effects.reps );
+		wire_mem_free( effects.reps );
 		effects.reps = reps;
 		effects.reps_cap = cap;
 	}
@@ -2820,7 +2057,7 @@ static void effects_begin( void ) {
 	int cap = 8;
 	while( cap < effects.prior * 2 ) cap *= 2;
 	if( cap > effects.table_cap ) {
-		effects.table = grow( effects.table, sizeof( int ) * cap );
+		effects.table = wire_grow( effects.table, sizeof( int ) * cap );
 		effects.table_cap = cap;
 	}
 	effects.mask = cap - 1;
@@ -2863,7 +2100,7 @@ bool wire_effect( uint32_t place ) {
 
 	if( effects.len == effects.cap ) {
 		effects.cap = effects.cap * 2 + 8;
-		effects.done = grow( effects.done, sizeof( wire_done ) * effects.cap );
+		effects.done = wire_grow( effects.done, sizeof( wire_done ) * effects.cap );
 	}
 	effects.slot = effects.len;
 	effects.done[ effects.len++ ] = ( wire_done ){ path, place, rep, 0 };
@@ -2878,123 +2115,6 @@ int64_t wire_result_get( void ) {
 	return effects.done[ effects.slot ].result;
 }
 
-wire_val wire_file( wire_val path ) {
-	FILE* file = fopen( ( ( wire_text* ) path.box )->bytes, "rb" );
-	if( !file ) return ( wire_val ){ .box = NULL };
-
-	wire_buf buf = { 0 };
-	char chunk[ 4096 ];
-	size_t got;
-	while( ( got = fread( chunk, 1, sizeof chunk, file ) ) > 0 ) wire_buf_lit( &buf, chunk, got );
-	fclose( file );
-
-	wire_val text = text_temp( buf.data ? buf.data : "", buf.len );
-	free( buf.data );
-	return wire_some_new( &maybe_text_type, text );
-}
-
-bool wire_write( wire_val path, wire_val text ) {
-	FILE* file = fopen( ( ( wire_text* ) path.box )->bytes, "wb" );
-	if( !file ) return false;
-	wire_text* own = ( wire_text* ) text.box;
-	bool ok = fwrite( own->bytes, 1, own->len, file ) == ( size_t ) own->len;
-	return fclose( file ) == 0 && ok;
-}
-
-int64_t wire_exec( wire_val command, wire_val args ) {
-	wire_list* list = ( wire_list* ) args.box;
-	char** argv = grow( NULL, sizeof( char* ) * ( list->len + 2 ) );
-	argv[ 0 ] = ( ( wire_text* ) command.box )->bytes;
-	for( int64_t i = 0; i < list->len; ++i ) argv[ i + 1 ] = ( ( wire_text* ) list->items[ i ].box )->bytes;
-	argv[ list->len + 1 ] = NULL;
-
-	fflush( stdout );
-	fflush( stderr );
-
-#ifdef _WIN32
-	int64_t code = _spawnvp( _P_WAIT, argv[ 0 ], ( const char* const* ) argv );
-#else
-	int64_t code = -1;
-	pid_t pid = fork();
-	if( pid == 0 ) {
-		execvp( argv[ 0 ], argv );
-		_exit( 127 );
-	}
-	if( pid > 0 ) {
-		int status = 0;
-		if( waitpid( pid, &status, 0 ) == pid ) code = WIFEXITED( status ) ? WEXITSTATUS( status ) : -1;
-	}
-#endif
-
-	free( argv );
-	return code;
-}
-
-static int name_cmp( const void* left, const void* right ) {
-	return strcmp( *( char* const* ) left, *( char* const* ) right );
-}
-
-wire_val wire_dir( wire_val path ) {
-	const char* dir = ( ( wire_text* ) path.box )->bytes;
-	char** names = NULL;
-	int64_t len = 0;
-	int64_t cap = 0;
-
-#ifdef _WIN32
-	wire_buf mask = { 0 };
-	wire_buf_lit( &mask, dir, strlen( dir ) );
-	wire_buf_lit( &mask, "/*", 3 );
-	struct _finddata_t found;
-	intptr_t handle = _findfirst( mask.data, &found );
-	free( mask.data );
-	if( handle == -1 ) return ( wire_val ){ .box = NULL };
-	do {
-		const char* name = found.name;
-#else
-	DIR* handle = opendir( dir );
-	if( !handle ) return ( wire_val ){ .box = NULL };
-	struct dirent* entry;
-	while( ( entry = readdir( handle ) ) ) {
-		const char* name = entry->d_name;
-#endif
-		if( !strcmp( name, "." ) || !strcmp( name, ".." ) ) continue;
-		if( len == cap ) {
-			cap = cap * 2 + 16;
-			names = grow( names, sizeof( char* ) * cap );
-		}
-		size_t size = strlen( name ) + 1;
-		names[ len ] = grow( NULL, size );
-		memcpy( names[ len++ ], name, size );
-#ifdef _WIN32
-	} while( _findnext( handle, &found ) == 0 );
-	_findclose( handle );
-#else
-	}
-	closedir( handle );
-#endif
-
-	if( len ) qsort( names, len, sizeof( char* ), name_cmp );
-
-	wire_list_builder builder;
-	wire_list_begin_cap( &builder, &list_text_type, len );
-	for( int64_t i = 0; i < len; ++i ) {
-		wire_list_add( &builder, text_temp( names[ i ], strlen( names[ i ] ) ) );
-		free( names[ i ] );
-	}
-	free( names );
-
-	return wire_some_new( &maybe_list_text_type, wire_list_end( &builder ) );
-}
-
-static int args_len = 0;
-static char** args_all = NULL;
-
-wire_val wire_arg( int64_t index ) {
-	if( index < 0 || index + 1 >= args_len ) return ( wire_val ){ .box = NULL };
-	const char* arg = args_all[ index + 1 ];
-	return wire_some_new( &maybe_text_type, text_temp( arg, strlen( arg ) ) );
-}
-
 static int64_t exit_code = 0;
 
 bool wire_exit( int64_t code ) {
@@ -3005,21 +2125,21 @@ bool wire_exit( int64_t code ) {
 void wire_assert( bool ok, const char* where ) {
 	if( ok ) return;
 	wire_failures += 1;
-	fflush( stdout );
-	fprintf( stderr, "assert failed at %s\n", where );
+	say( 2, "assert failed at " );
+	say( 2, where );
+	say( 2, "\n" );
 }
 
 void wire_print( wire_val text ) {
 	wire_text* own = ( wire_text* ) text.box;
-	fwrite( own->bytes, 1, own->len, stdout );
-	fputc( '\n', stdout );
+	wire_out( 1, own->bytes, ( size_t ) own->len );
+	wire_out( 1, "\n", 1 );
 }
 
 void wire_warn( wire_val text ) {
 	wire_text* own = ( wire_text* ) text.box;
-	fflush( stdout );
-	fwrite( own->bytes, 1, own->len, stderr );
-	fputc( '\n', stderr );
+	wire_out( 2, own->bytes, ( size_t ) own->len );
+	wire_out( 2, "\n", 1 );
 }
 
 typedef struct {
@@ -3048,7 +2168,7 @@ static void tasks_push( wire_tasks* queue, wire_task task ) {
 			queue->head = 0;
 		} else {
 			queue->cap = queue->cap * 2 + 8;
-			queue->items = grow( queue->items, sizeof( wire_task ) * queue->cap );
+			queue->items = wire_grow( queue->items, sizeof( wire_task ) * queue->cap );
 		}
 	}
 	queue->items[ queue->head + queue->len++ ] = task;
@@ -3066,7 +2186,7 @@ void wire_after( wire_obj* obj, wire_action action ) {
 }
 
 static bool attempt( wire_task* task ) {
-	if( !get( task->node ) ) fail( "task on destroyed object" );
+	if( !get( task->node ) ) wire_panic( "task on destroyed object" );
 
 	effects.done = task->done;
 	effects.len = task->len;
@@ -3093,12 +2213,10 @@ static bool attempt( wire_task* task ) {
 			return false;
 		}
 		wire_val reason = fault_take();
-		wire_text* text = ( wire_text* ) reason.box;
 		wire_failures += 1;
-		fflush( stdout );
-		fprintf( stderr, "failed at %s: %.*s\n", rt.fault_where, ( int ) text->len, text->bytes );
-		wire_release( &text_type, reason );
-		free( effects.done );
+		say_failed( rt.fault_where, reason );
+		wire_release( &wire_text_type, reason );
+		wire_mem_free( effects.done );
 		effects.done = NULL;
 		effects.len = 0;
 		effects.cap = 0;
@@ -3108,7 +2226,7 @@ static bool attempt( wire_task* task ) {
 
 	task->action( task->obj, NULL );
 
-	free( effects.done );
+	wire_mem_free( effects.done );
 	effects.done = NULL;
 	effects.len = 0;
 	effects.cap = 0;
@@ -3132,40 +2250,34 @@ static void run( wire_obj* root, wire_action action ) {
 			continue;
 		}
 
-		if( suspended.len && net_active() ) {
-			if( net_step() ) while( suspended.len ) tasks_push( &tasks, tasks_pop( &suspended ) );
+		if( suspended.len ) {
+			int got = wire_platform_pump();
+			if( got < 0 ) wire_panic( "tasks wait forever" );
+			if( got ) while( suspended.len ) tasks_push( &tasks, tasks_pop( &suspended ) );
 			continue;
 		}
-
-		if( suspended.len && input.waiters.len ) {
-			net_flush();
-			stdin_pull();
-			while( suspended.len ) tasks_push( &tasks, tasks_pop( &suspended ) );
-			continue;
-		}
-
-		if( suspended.len ) fail( "tasks wait forever" );
 
 		break;
 	}
 
 	wire_obj_destroy( root );
-	net_done();
+	wire_platform_done();
 	wire_sync();
 }
 
 int wire_main( const wire_class* cls, wire_action action, int argc, char** argv ) {
-	args_len = argc;
-	args_all = argv;
-	stdin_ensure();
+	wire_platform_start( argc, argv );
 	run( wire_obj_new( cls, true ), action );
 
-	int64_t leaked_values = wire_live - input.len - 1;
-	int64_t leaked_nodes = wire_alive() - 1;
+	int64_t leaked_values = wire_live - wire_platform_values();
+	int64_t leaked_nodes = wire_alive() - wire_platform_nodes();
 
 	if( leaked_values || leaked_nodes ) {
-		fflush( stdout );
-		fprintf( stderr, "leaked %lld values, %lld nodes\n", ( long long ) leaked_values, ( long long ) leaked_nodes );
+		say( 2, "leaked " );
+		say_int( 2, leaked_values );
+		say( 2, " values, " );
+		say_int( 2, leaked_nodes );
+		say( 2, " nodes\n" );
 		return 1;
 	}
 
@@ -3173,8 +2285,7 @@ int wire_main( const wire_class* cls, wire_action action, int argc, char** argv 
 }
 
 int wire_test( const char* name, const wire_class* cls, wire_action action ) {
-	stdin_ensure();
-	input.eof = true;
+	wire_platform_test();
 
 	int failures = wire_failures;
 	int64_t live = wire_live;
@@ -3186,13 +2297,21 @@ int wire_test( const char* name, const wire_class* cls, wire_action action ) {
 	int64_t leaked_nodes = wire_alive() - nodes;
 
 	if( failures == wire_failures && !leaked_values && !leaked_nodes ) {
-		printf( "ok %s\n", name );
+		say( 1, "ok " );
+		say( 1, name );
+		say( 1, "\n" );
 		return 0;
 	}
 
-	printf( "fail %s", name );
-	if( leaked_values || leaked_nodes ) printf( " leaked %lld values, %lld nodes", ( long long ) leaked_values, ( long long ) leaked_nodes );
-	printf( "\n" );
-	fflush( stdout );
+	say( 1, "fail " );
+	say( 1, name );
+	if( leaked_values || leaked_nodes ) {
+		say( 1, " leaked " );
+		say_int( 1, leaked_values );
+		say( 1, " values, " );
+		say_int( 1, leaked_nodes );
+		say( 1, " nodes" );
+	}
+	say( 1, "\n" );
 	return 1;
 }

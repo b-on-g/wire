@@ -19,6 +19,7 @@ namespace $ {
 		| { kind: 'request', field: 'method' | 'path' | 'body' }
 		| { kind: 'after', owner: string, member: string }
 		| { kind: 'invoke', owner: string, member: string, mode: 'read' | 'write' | 'action' }
+		| { kind: 'foreign', owner: string, member: string }
 
 	export type $wire_check_scope = {
 		owner: Extract< $wire_ast_decl, { kind: 'object' } >
@@ -195,6 +196,11 @@ namespace $ {
 
 				const scope = this.scope( decl, member )
 
+				if( member.kind === 'foreign' ) {
+					this.foreign( member )
+					continue
+				}
+
 				if( member.kind === 'action' ) {
 					this.statements( member.body, scope )
 					continue
@@ -204,6 +210,23 @@ namespace $ {
 				const body = this.body_type( decl, member )
 				if( !fits( body, value ) ) this.fail( member.body.span, `Expected ${ show( value ) }, got ${ show( body ) }` )
 			}
+		}
+
+		foreign( member: Extract< Member, { kind: 'foreign' } > ) {
+			if( member.type ) this.type( member.type )
+
+			const prim = ( type: $wire_ast_type, names: string[] )=> type.kind === 'prim' && names.includes( type.name )
+
+			for( const param of member.params ) {
+				if( param.next ) this.fail( param.span, `Foreign ${ member.name } can't take next` )
+				else if( !prim( param.type, [ 'int', 'float', 'bool', 'text' ] ) && !( param.type.kind === 'list' && prim( param.type.item, [ 'int' ] ) ) ) {
+					this.fail( param.span, `Foreign ${ member.name } takes only int, float, bool, text or list int` )
+				}
+			}
+
+			if( !member.type ) return
+			if( member.effect && !prim( member.type, [ 'int', 'float', 'bool' ] ) ) this.fail( member.type.span, `Foreign action ${ member.name } returns only int, float or bool` )
+			if( !member.effect && !prim( member.type, [ 'int', 'float', 'bool', 'text' ] ) ) this.fail( member.type.span, `Foreign ${ member.name } returns only int, float, bool or text` )
 		}
 
 		statements( body: $wire_ast_stmt[], scope: Scope ) {
@@ -305,6 +328,7 @@ namespace $ {
 			let type: Type
 			if( member.kind === 'abstract' ) type = this.type( member.type )
 			else if( member.kind === 'action' ) type = vain
+			else if( member.kind === 'foreign' ) type = member.type ? this.type( member.type ) : vain
 			else if( member.type ) type = this.type( member.type )
 			else type = this.body_type( owner, member )
 
@@ -330,6 +354,7 @@ namespace $ {
 
 		read( owner: Owner, member: Member, span: $mol_span ): Type {
 			if( member.kind === 'action' ) return this.fail( span, `Action ${ member.name } can't be read` )
+			if( member.kind === 'foreign' ) return this.fail( span, `Foreign ${ member.name } must be called` )
 			if( this.keys( member ).length ) return { kind: 'method', owner: owner.name, member: member.name }
 			return this.value_type( owner, member )
 		}
@@ -667,7 +692,7 @@ namespace $ {
 				if( result.kind === 'error' ) return error
 
 				const ref = this.refs.get( expr )
-				if( ref?.kind === 'invoke' && ref.mode !== 'read' ) return this.fail( callee.span, `Can't call ${ callee.name } through ?.` )
+				if( ref?.kind === 'foreign' || ref?.kind === 'invoke' && ref.mode !== 'read' ) return this.fail( callee.span, `Can't call ${ callee.name } through ?.` )
 
 				this.plain.set( expr, result )
 				return maybe( result )
@@ -765,6 +790,15 @@ namespace $ {
 
 		invoke( owner: Owner, member: Member, expr: Extract< Expr, { kind: 'call' } >, scope: Scope ): Type {
 			if( member.kind === 'abstract' ) return this.fail( expr.span, `${ member.name } is not callable` )
+
+			if( member.kind === 'foreign' ) {
+				if( member.effect && !scope.action ) return this.fail( expr.span, `Foreign action ${ member.name } can't be called from memo` )
+				if( expr.args.length !== member.params.length ) return this.fail( expr.span, `${ member.name } takes ${ member.params.length } args` )
+				this.args( member.params, expr.args, scope )
+				this.refs.set( expr, { kind: 'foreign', owner: owner.name, member: member.name } )
+				if( member.effect ) this.effects.add( expr )
+				return this.value_type( owner, member )
+			}
 
 			if( member.kind === 'action' ) {
 				if( !scope.action ) return this.fail( expr.span, `Action ${ member.name } can't be called from memo` )

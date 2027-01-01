@@ -194,7 +194,7 @@ namespace $ {
 			let binds = 0
 
 			for( const member of owner.members ) {
-				if( member.kind === 'action' ) continue
+				if( member.kind === 'action' || member.kind === 'foreign' ) continue
 				if( member.kind === 'abstract' ) this.binds.set( member, binds++ )
 				if( this.check.keys( member ).length ) this.slots.set( member, maps++ )
 				else this.slots.set( member, atoms++ )
@@ -203,7 +203,25 @@ namespace $ {
 			return { atoms, maps, binds }
 		}
 
-		descriptor( owner: Owner, member: Exclude< Member, { kind: 'action' } > ) {
+		native( type: Type ) {
+			switch( type.kind ) {
+				case 'int': return 'int64_t'
+				case 'float': return 'double'
+				case 'bool': return 'bool'
+				case 'text': return 'const char*'
+				default: return 'void'
+			}
+		}
+
+		foreign( owner: Owner, member: Extract< Member, { kind: 'foreign' } > ) {
+			const params = member.params.map( param => {
+				const type = this.check.type( param.type )
+				return type.kind === 'text' ? 'const char*, int64_t' : type.kind === 'list' ? 'const int64_t*, int64_t' : this.native( type )
+			} )
+			this.protos.push( `${ this.native( this.check.value_type( owner, member ) ) } ${ this.c( owner.name ) }_${ member.name }( ${ params.length ? params.join( ', ' ) : 'void' } );` )
+		}
+
+		descriptor( owner: Owner, member: Exclude< Member, { kind: 'action' | 'foreign' } > ) {
 			const name = `${ this.c( owner.name ) }__${ member.name }`
 			const keys = this.check.keys( member )
 			const type = this.type( this.check.value_type( owner, member ) )
@@ -220,7 +238,7 @@ namespace $ {
 			this.descriptors.push( `static const wire_member M_${ name } = { ${ cstr( member.name ) }, ${ type }, ${ solid }, ${ keys.length }, ${ key_types }, F_${ name }, ${ this.slots.get( member ) }, ${ pure } };` )
 		}
 
-		memo( owner: Owner, member: Exclude< Member, { kind: 'action' } > ) {
+		memo( owner: Owner, member: Exclude< Member, { kind: 'action' | 'foreign' } > ) {
 			const name = `${ this.c( owner.name ) }__${ member.name }`
 			const ctx: Ctx = { lines: [], params: new Map, owner }
 
@@ -653,6 +671,37 @@ namespace $ {
 				return out
 			}
 
+			if( ref.kind === 'foreign' ) {
+				const { decl, member } = this.member( ref.owner, ref.member )
+				const foreign = member as Extract< Member, { kind: 'foreign' } >
+				const values = foreign.params.map( ( param, index ) => {
+					const type = this.check.type( param.type )
+					const value = this.coerce( ctx, this.expr( expr.args[ index ], ctx ), this.of( expr.args[ index ] ), type )
+					return type.kind === 'text' ? `WIRE_TEXT_C( ${ value } )` : type.kind === 'list' ? `WIRE_INTS_C( ${ value } )` : `${ value }.${ type.kind[0] }`
+				} )
+				const call = `${ this.c( decl.name ) }_${ member.name }(${ values.length ? ` ${ values.join( ', ' ) } ` : '' })`
+				const result = this.check.value_type( decl, member )
+				if( result.kind === 'void' ) {
+					this.effect( ctx, ()=> push( `${ call };` ) )
+					return ''
+				}
+				if( result.kind === 'text' ) {
+					push( `wire_val ${ out } = wire_text_c( ${ call } );` )
+					return out
+				}
+				const field = result.kind[0]
+				if( !foreign.effect ) {
+					push( `wire_val ${ out } = { .${ field } = ${ call } };` )
+					return out
+				}
+				push( `wire_val ${ out } = { .i = 0 };` )
+				push( `if( wire_effect( ${ ++this.places } ) ) {` )
+				push( `\t${ out }.${ field } = ${ call };` )
+				push( `\twire_result_set( ${ out }.i );` )
+				push( `} else ${ out }.i = wire_result_get();` )
+				return out
+			}
+
 			const invoke = ref as Extract< $wire_check_ref, { kind: 'invoke' } >
 			const { decl, member } = this.member( invoke.owner, invoke.member )
 			const owner = this.target( ctx, expr.callee )
@@ -889,13 +938,14 @@ namespace $ {
 
 			for( const owner of objects ) {
 				for( const member of owner.members ) {
-					if( member.kind !== 'action' ) this.descriptor( owner, member )
+					if( member.kind !== 'action' && member.kind !== 'foreign' ) this.descriptor( owner, member )
 				}
 			}
 
 			for( const owner of objects ) {
 				for( const member of owner.members ) {
 					if( member.kind === 'action' ) this.action( owner, member )
+					else if( member.kind === 'foreign' ) this.foreign( owner, member )
 					else this.memo( owner, member )
 				}
 			}
@@ -920,11 +970,11 @@ namespace $ {
 			if( mode === 'native' && mains.length > 1 ) $mol_fail( new Error( 'wire: more than one action main in .native.wire' ) )
 
 			let main = [] as string[]
-			if( mode === 'test' && tests.length ) main = [ 'int main( void ) {', '\tint failed = 0;', ... tests, '\treturn failed ? 1 : 0;', '}' ]
+			if( mode === 'test' && tests.length ) main = [ 'int main( int argc, char** argv ) {', '\t( void ) argc; ( void ) argv;', '\tint failed = 0;', ... tests, '\treturn failed ? 1 : 0;', '}' ]
 			if( mode === 'native' && mains.length ) main = [ 'int main( int argc, char** argv ) {', mains[0], '}' ]
 
 			return [
-				'#include "rt.h"',
+				'#include <rt.h>',
 				'#include <math.h>',
 				'',
 				... this.type_decls,

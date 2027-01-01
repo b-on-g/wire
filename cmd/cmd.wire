@@ -118,6 +118,18 @@ object $wire_cmd_folder {
 		return ( dir( path ) ?? [] ).filter( source ).map( uri )
 	}
 
+	native( name: text ) {
+		return name.size >= 3
+			&& name.slice( name.size - 2, name.size ) == ".c"
+			&& alnum( name.slice( 0, 1 ) )
+			&& name.find( ".web." ) == none
+			&& ( mode == "test" || name.find( ".test." ) == none )
+	}
+
+	natives() {
+		return ( dir( path ) ?? [] ).filter( native ).map( uri )
+	}
+
 	lexer() {
 		return $wire_self_lex()
 	}
@@ -215,6 +227,7 @@ object $wire_cmd {
 	command: text
 	pack: text
 	triple: text
+	cpu: text
 	root: text
 
 	known() {
@@ -299,16 +312,64 @@ object $wire_cmd {
 		return "{runtime}/{name}"
 	}
 
+	platform() {
+		return triple.find( "freestanding" ) != none ? "freestanding" : "posix"
+	}
+
+	platform_dir() {
+		return "{runtime}/{platform}"
+	}
+
+	platform_path( name: text ) {
+		return "{platform_dir}/{name}"
+	}
+
 	sources() {
-		return ( dir( runtime ) ?? [] ).filter( runtime_source ).map( runtime_path )
+		return [ ... ( dir( runtime ) ?? [] ).filter( runtime_source ).map( runtime_path ), ... ( dir( platform_dir ) ?? [] ).filter( runtime_source ).map( platform_path ) ]
+	}
+
+	folder_of( uri: text ) {
+		return meta.prefix( uri.split( "/" ), uri.split( "/" ).size - 1 )
+	}
+
+	same( path: text ) {
+		return path
+	}
+
+	distinct( acc: list text, path: text ) {
+		return acc.find( same, path ) != none ? acc : [ ... acc, path ]
+	}
+
+	folder_natives( path: text ) {
+		return files.folder( path ).natives
+	}
+
+	joined( acc: list text, more: list text ) {
+		return [ ... acc, ... more ]
+	}
+
+	natives() {
+		return files.uris.map( folder_of ).fold( distinct, [] ).map( folder_natives ).fold( joined, [] )
 	}
 
 	target_args() {
-		return triple == "" ? [] : [ "-target", triple ]
+		return [ ... ( triple == "" ? [] : [ "-target", triple ] ), ... ( cpu == "" ? [] : [ "-mcpu={cpu}" ] ) ]
+	}
+
+	wasm() {
+		return triple.slice( 0, 4 ) == "wasm"
+	}
+
+	bare_args() {
+		return [
+			... ( platform == "freestanding" ? [ "-ffreestanding" ] : [] ),
+			... ( wasm ? [ "-mllvm", "-wasm-enable-sjlj", "-mexception-handling" ] : [] ),
+			... ( wasm && platform == "freestanding" ? [ "-Wl,--no-entry" ] : [] ),
+		]
 	}
 
 	cc_args() {
-		return [ "cc", ... target_args, "-std=c11", "-O2", "-I{runtime}", "-o", binary, "{out}/main.c", ... sources ]
+		return [ "cc", ... target_args, ... bare_args, "-std=c11", "-O2", "-I{runtime}", "-I{platform_dir}", "-o", binary, "{out}/main.c", ... sources, ... natives ]
 	}
 
 	runs() {

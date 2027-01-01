@@ -1,0 +1,16 @@
+object $wire_ffi {
+
+	crc( bytes: list int ): int
+	scale( value: float, by: float ): float
+	even( value: int ): bool
+	greet( name: text ): text
+	size( name: text ): int
+
+	action count( step: int ): int
+	action reset()
+
+	label( name: text ) {
+		return "{greet( name )}, {size( name )} bytes"
+	}
+
+}

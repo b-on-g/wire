@@ -8,12 +8,12 @@ object $wire_cmd_main {
 		return words( 0 )
 	}
 
-	triple( at: int ): text {
-		return at + 1 >= args.size ? "" : args.at( at ) == "--target" ? args.at( at + 1 ) : triple( at + 1 )
+	option( name: text, at: int ): text {
+		return at + 1 >= args.size ? "" : args.at( at ) == name ? args.at( at + 1 ) : option( name, at + 1 )
 	}
 
 	plain( at: int ): list text {
-		return at >= args.size ? [] : args.at( at ) == "--target" ? plain( at + 2 ) : [ args.at( at ), ... plain( at + 1 ) ]
+		return at >= args.size ? [] : args.at( at ) == "--target" || args.at( at ) == "--cpu" ? plain( at + 2 ) : [ args.at( at ), ... plain( at + 1 ) ]
 	}
 
 	trimmed( path: text ): text {
@@ -36,14 +36,15 @@ object $wire_cmd_main {
 		return $wire_cmd{
 			command <= plain( 0 ).get( 0 ) ?? ""
 			pack <= trimmed( plain( 0 ).get( 1 ) ?? "" )
-			triple <= triple( 0 )
+			triple <= option( "--target", 0 )
+			cpu <= option( "--cpu", 0 )
 			root <= root
 		}
 	}
 
 	action main() {
 		if !cmd.known {
-			warn( "usage: wire build|test|c <module> [--target <zig-target>]" )
+			warn( "usage: wire build|test|c <module> [--target <zig-target>] [--cpu <zig-cpu>]" )
 			exit( 2 )
 		} else if cmd.clone != "" {
 			warn( "git clone {cmd.meta.url( cmd.clone )} {cmd.meta.rooted( cmd.clone )}" )

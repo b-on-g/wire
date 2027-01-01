@@ -7,7 +7,7 @@ namespace $ {
 		'hamt matches model, shares structure and frees every node'() {
 			$node.fs.mkdirSync( `${ root }/-/hamt`, { recursive: true } )
 
-			const build = $node.child_process.spawnSync( 'zig', [ 'cc', '-std=c11', '-O1', '-o', '-/hamt/test', 'hamt.test.c', 'hamt.c', 'rt.c' ], { cwd: root, encoding: 'utf8' } )
+			const build = $node.child_process.spawnSync( 'zig', [ 'cc', '-std=c11', '-O1', '-I.', '-o', '-/hamt/test', 'hamt.test.c', 'hamt.c', 'rt.c', 'posix/posix.c' ], { cwd: root, encoding: 'utf8' } )
 			$mol_assert_equal( build.stderr, '' )
 
 			const run = $node.child_process.spawnSync( `${ root }/-/hamt/test`, [], { encoding: 'utf8' } )

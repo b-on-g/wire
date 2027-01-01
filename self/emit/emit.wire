@@ -101,7 +101,7 @@ object $wire_self_emit {
 	}
 
 	stored( slot: $wire_self_emit_slot ) {
-		return member_of( slot ).node.kind != "action"
+		return member_of( slot ).node.kind != "action" && !member_of( slot ).check.foreign
 	}
 
 	descriptor( slot: $wire_self_emit_slot ) {
@@ -173,7 +173,7 @@ object $wire_self_emit {
 	}
 
 	main_rows() {
-		return mode == "test" && tests.size > 0 ? [ "int main( void ) \{", "\tint failed = 0;", ... tests, "\treturn failed ? 1 : 0;", "\}" ]
+		return mode == "test" && tests.size > 0 ? [ "int main( int argc, char** argv ) \{", "\t( void ) argc; ( void ) argv;", "\tint failed = 0;", ... tests, "\treturn failed ? 1 : 0;", "\}" ]
 			: mode == "native" && mains.size > 1 ? fail( "wire: more than one action main in .native.wire" )
 			: mode == "native" && mains.size == 1 ? [ "int main( int argc, char** argv ) \{", mains.at( 0 ), "\}" ]
 			: []
@@ -181,7 +181,7 @@ object $wire_self_emit {
 
 	listing() {
 		return [
-			"#include \"rt.h\"",
+			"#include <rt.h>",
 			"#include <math.h>",
 			"",
 			... check.range( types.names.size ).map( type_decl ),
@@ -254,11 +254,11 @@ object $wire_self_emit_owner {
 	}
 
 	keyed( at: int ) {
-		return node.kids.at( at ).kind != "action" && check.member( at ).key_count > 0
+		return node.kids.at( at ).kind != "action" && !check.member( at ).foreign && check.member( at ).key_count > 0
 	}
 
 	single( at: int ) {
-		return node.kids.at( at ).kind != "action" && check.member( at ).key_count == 0
+		return node.kids.at( at ).kind != "action" && !check.member( at ).foreign && check.member( at ).key_count == 0
 	}
 
 	bound( at: int ) {
@@ -395,8 +395,27 @@ object $wire_self_emit_member {
 		], [] )
 	}
 
+	native( kind: $wire_self_check_kind ) {
+		return kind.kind == "int" ? "int64_t"
+			: kind.kind == "float" ? "double"
+			: kind.kind == "bool" ? "bool"
+			: kind.kind == "text" ? "const char*"
+			: "void"
+	}
+
+	native_param( param: $wire_self_parse_node ) {
+		return param_kind( param ).kind == "text" ? "const char*, int64_t"
+			: param_kind( param ).kind == "list" ? "const int64_t*, int64_t"
+			: native( param_kind( param ) )
+	}
+
+	foreign_proto() {
+		return "{native( check.value )} {owner.c}_{node.value}( {check.params.size == 0 ? "void" : check.params.map( native_param ).join( ", " )} );"
+	}
+
 	body( st: $wire_self_emit_state ): $wire_self_emit_part {
-		return node.kind == "action"
+		return check.foreign ? code.part( [], "", [], st.temps, st.places, st.sites, st.capture, [], [ foreign_proto ], [], [] )
+			: node.kind == "action"
 			? code.closed( statements( node.kids.at( 1 ), 0, st ), mark( node ), [ "static void A_{full}( wire_obj* self, const wire_val* args ) \{", "\t{mark( node )}", "\t( void ) self; ( void ) args;" ], [ "static void A_{full}( wire_obj* self, const wire_val* args );" ] )
 			: code.closed( code.marked( computed( st ), node.kind == "abstract" ? mark( node ) : mark( check.body ) ), mark( node ), [ "static void F_{full}( wire_obj* self, const wire_val* keys, const wire_val* next, wire_val* out ) \{", "\t{mark( node )}", "\t( void ) self; ( void ) keys; ( void ) next;" ], [] )
 	}
@@ -568,9 +587,37 @@ object $wire_self_emit_member {
 			: ref == "stdin" || ref == "arg" ? code.around( ex( arg( expr, 0 ), st ), out, "wire_{ref}( ", ".i )" )
 			: ref == "request_method" || ref == "request_path" || ref == "request_body" ? code.around( ex( arg( expr, 0 ), st ), out, "wire_request_{ref.slice( 8, ref.size )}( ", ".i )" )
 			: ref == "write" || ref == "exec" || ref == "serve" || ref == "exit" || ref == "respond" ? code.effectful( out, ref, values( arg_nodes( expr, 0, arity( expr ) ), [], 0, st ) )
+			: ref == "foreign" ? foreign_at( expr, out, values( arg_nodes( expr, 0, arity( expr ) ), wants( expr ), 0, st ) )
 			: ref == "list" ? listed( expr, out, inner, target_of( expr, st, inner ) )
 			: ref == "dict" ? dict_call( expr, out, call_kind( expr, inner ), target_of( expr, st, inner ) )
 			: code.text_op( out, op( expr ), call_kind( expr, inner ), target_of( expr, st, inner ), values( arg_nodes( expr, 0, arity( expr ) ), [], 0, code.state( target_of( expr, st, inner ) ) ) )
+	}
+
+	boundary( value: text, kind: $wire_self_check_kind ) {
+		return kind.kind == "text" ? "WIRE_TEXT_C( {value} )"
+			: kind.kind == "list" ? "WIRE_INTS_C( {value} )"
+			: "{value}.{kind.kind.slice( 0, 1 )}"
+	}
+
+	boundary_args( outs: list text, kinds: list $wire_self_check_kind, at: int ): list text {
+		return at >= outs.size ? [] : [ boundary( outs.at( at ), kinds.at( at ) ), ... boundary_args( outs, kinds, at + 1 ) ]
+	}
+
+	foreign_at( expr: $wire_self_parse_node, out: text, args: $wire_self_emit_part ) {
+		return foreign_call( expr, out, args, "{code.bare( callee_owner( expr ) )}_{callee_name( expr )}({args.outs.size == 0 ? "" : " {boundary_args( args.outs, wants( expr ), 0 ).join( ", " )} "})" )
+	}
+
+	foreign_call( expr: $wire_self_parse_node, out: text, args: $wire_self_emit_part, call: text ) {
+		return callee( expr ).value.kind == "void" ? code.named( code.effect( args, "{call};" ), "" )
+			: callee( expr ).value.kind == "text" ? code.fill( args, out, "wire_val {out} = wire_text_c( {call} );" )
+			: callee( expr ).node.kind == "foreign" ? code.fill( args, out, "wire_val {out} = \{ .{callee( expr ).value.kind.slice( 0, 1 )} = {call} \};" )
+			: code.named( code.placed( code.rows( args, [
+				"wire_val {out} = \{ .i = 0 \};",
+				"if( wire_effect( {args.places + 1} ) ) \{",
+				"\t{out}.{callee( expr ).value.kind.slice( 0, 1 )} = {call};",
+				"\twire_result_set( {out}.i );",
+				"\} else {out}.i = wire_result_get();",
+			] ) ), out )
 	}
 
 	trapped( expr: $wire_self_parse_node, out: text, trap: text, head: $wire_self_emit_part ): $wire_self_emit_part {

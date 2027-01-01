@@ -59,6 +59,14 @@ namespace $ {
 			span: $mol_span
 		}
 		| {
+			kind: 'foreign'
+			name: string
+			effect: boolean
+			params: $wire_ast_param[]
+			type: $wire_ast_type | null
+			span: $mol_span
+		}
+		| {
 			kind: 'abstract'
 			name: string
 			type: $wire_ast_type

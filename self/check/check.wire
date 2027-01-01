@@ -388,8 +388,33 @@ object $wire_self_check_member {
 		return [
 			... program.problems( failed( unique ) ),
 			... ( node.kind == "abstract" ? owner.kind_errors( node.kids.at( 0 ) ) : signature_errors ),
-			... ( node.kind == "memo" || node.kind == "solid" ? body_errors : node.kind == "action" ? block_errors( node.kids.at( 1 ) ) : [] ),
+			... ( node.kind == "memo" || node.kind == "solid" ? body_errors : node.kind == "action" ? block_errors( node.kids.at( 1 ) ) : foreign ? foreign_errors : [] ),
 		]
+	}
+
+	foreign() {
+		return node.kind == "foreign" || node.kind == "foreign_act"
+	}
+
+	foreign_errors() {
+		return [ ... program.range( params.size ).map( foreign_param ).fold( program.concat, [] ), ... foreign_result ]
+	}
+
+	boundary( kind: $wire_self_parse_node ) {
+		return kind.kind == "prim" || kind.kind == "list_type" && kind.kids.at( 0 ).kind == "prim" && kind.kids.at( 0 ).value == "int"
+	}
+
+	foreign_param( at: int ) {
+		return params.at( at ).kind == "next" ? [ owner.place( params.at( at ), "Foreign {node.value} can't take next" ) ]
+			: boundary( params.at( at ).kids.at( 0 ) ) ? []
+			: [ owner.place( params.at( at ), "Foreign {node.value} takes only int, float, bool, text or list int" ) ]
+	}
+
+	foreign_result() {
+		return node.kids.at( 1 ).kind == "auto" ? []
+			: node.kind == "foreign_act" && ( node.kids.at( 1 ).kind != "prim" || node.kids.at( 1 ).value == "text" ) ? [ owner.place( node.kids.at( 1 ), "Foreign action {node.value} returns only int, float or bool" ) ]
+			: node.kind == "foreign" && node.kids.at( 1 ).kind != "prim" ? [ owner.place( node.kids.at( 1 ), "Foreign {node.value} returns only int, float, bool or text" ) ]
+			: []
 	}
 
 	issues( problem: text? ) {
@@ -416,6 +441,7 @@ object $wire_self_check_member {
 		return node.kind == "abstract" ? owner.kind( node.kids.at( 0 ) )
 			: node.kind == "action" ? simple( "void" )
 			: node.kids.at( 1 ).kind != "auto" ? owner.kind( node.kids.at( 1 ) )
+			: node.kind == "foreign_act" ? simple( "void" )
 			: inferred
 	}
 
@@ -449,6 +475,7 @@ object $wire_self_check_member {
 
 	read( other: $wire_self_check_owner, at: int, place: $wire_self_parse_node ): $wire_self_check_kind {
 		return other.node.kids.at( at ).kind == "action" ? bad( place, "Action {other.node.kids.at( at ).value} can't be read" )
+			: other.member( at ).foreign ? bad( place, "Foreign {other.node.kids.at( at ).value} must be called" )
 			: other.member( at ).key_count > 0 ? program.method( other.name, other.node.kids.at( at ).value )
 			: other.member( at ).value
 	}
@@ -677,7 +704,7 @@ object $wire_self_check_member {
 	}
 
 	invoke_mode( other: $wire_self_check_owner, at: int, expr: $wire_self_parse_node ) {
-		return other.node.kids.at( at ).kind == "action" ? "action" : arity( expr ) == other.member( at ).key_count ? "read" : "write"
+		return other.node.kids.at( at ).kind == "action" ? "action" : other.member( at ).foreign ? "foreign" : arity( expr ) == other.member( at ).key_count ? "read" : "write"
 	}
 
 	call_ref( expr: $wire_self_parse_node ) {
@@ -840,6 +867,8 @@ object $wire_self_check_member {
 
 	invoke_of( callee: $wire_self_check_member, expr: $wire_self_parse_node, target: $wire_self_parse_node ) {
 		return target.kind == "abstract" ? bad( expr, "{target.value} is not callable" )
+			: target.kind == "foreign_act" && !acting ? bad( expr, "Foreign action {target.value} can't be called from memo" )
+			: callee.foreign ? ( arity( expr ) != callee.params.size ? bad( expr, "{target.value} takes {callee.params.size} args" ) : callee.value )
 			: target.kind == "action" ? ( !acting ? bad( expr, "Action {target.value} can't be called from memo" ) : arity( expr ) != callee.params.size ? bad( expr, "{target.value} takes {callee.params.size} args" ) : simple( "void" ) )
 			: arity( expr ) == callee.key_count ? callee.value
 			: callee.writable && arity( expr ) == callee.key_count + 1 ? ( !acting ? bad( expr, "Write to {target.value} is allowed only in action" ) : callee.value )
@@ -847,7 +876,8 @@ object $wire_self_check_member {
 	}
 
 	invoke_visits( callee: $wire_self_check_member, expr: $wire_self_parse_node, target: $wire_self_parse_node ) {
-		return target.kind == "action" ? acting && arity( expr ) == callee.params.size
+		return target.kind == "action" || target.kind == "foreign_act" ? acting && arity( expr ) == callee.params.size
+			: target.kind == "foreign" ? arity( expr ) == callee.params.size
 			: target.kind == "abstract" ? false
 			: arity( expr ) == callee.key_count || callee.writable && arity( expr ) == callee.key_count + 1 && acting
 	}
@@ -857,7 +887,8 @@ object $wire_self_check_member {
 	}
 
 	invoke_effect( other: $wire_self_check_owner, at: int, expr: $wire_self_parse_node ) {
-		return other.node.kids.at( at ).kind == "action" ? acting && arity( expr ) == other.member( at ).params.size
+		return other.node.kids.at( at ).kind == "action" || other.node.kids.at( at ).kind == "foreign_act" ? acting && arity( expr ) == other.member( at ).params.size
+			: other.node.kids.at( at ).kind == "foreign" ? false
 			: acting && other.member( at ).writable && arity( expr ) == other.member( at ).key_count + 1
 	}
 
@@ -879,13 +910,18 @@ object $wire_self_check_member {
 
 	maybe_result( expr: $wire_self_parse_node, item: $wire_self_check_kind, result: $wire_self_check_kind ) {
 		return result.kind == "error" ? result
-			: object_effect( item, expr ) ? bad( expr.kids.at( 0 ), "Can't call {expr.kids.at( 0 ).kids.at( 1 ).value} through ?." )
+			: object_effect( item, expr ) || object_foreign( item, expr ) ? bad( expr.kids.at( 0 ), "Can't call {expr.kids.at( 0 ).kids.at( 1 ).value} through ?." )
 			: program.maybe( result )
 	}
 
 	object_effect( item: $wire_self_check_kind, expr: $wire_self_parse_node ) {
 		return item.kind == "object" && program.owner( item.name ).slot( expr.kids.at( 0 ).kids.at( 1 ).value ) >= 0
 			&& invoke_effect( program.owner( item.name ), program.owner( item.name ).slot( expr.kids.at( 0 ).kids.at( 1 ).value ), expr )
+	}
+
+	object_foreign( item: $wire_self_check_kind, expr: $wire_self_parse_node ) {
+		return item.kind == "object" && program.owner( item.name ).slot( expr.kids.at( 0 ).kids.at( 1 ).value ) >= 0
+			&& program.owner( item.name ).member( program.owner( item.name ).slot( expr.kids.at( 0 ).kids.at( 1 ).value ) ).foreign
 	}
 
 	member_call( target: $wire_self_check_kind, expr: $wire_self_parse_node ): $wire_self_check_kind {

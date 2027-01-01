@@ -42,6 +42,34 @@ namespace $ {
 		return uris
 	}
 
+	export function $wire_cli_natives( root: string, uris: string[], mode: Mode ) {
+		const dirs = [ ... new Set( uris.map( uri => uri.replace( /\/[^/]*$/, '' ) ) ) ]
+		return dirs.flatMap( dir => $node.fs.readdirSync( $node.path.join( root, dir ) ).sort()
+			.filter( name => /^[a-z0-9].*\.c$/i.test( name ) && !/\.web\./.test( name ) && ( mode === 'test' || !/\.test\./.test( name ) ) )
+			.map( name => `${ dir }/${ name }` ) )
+	}
+
+	export function $wire_cli_platform( triple = '' ) {
+		return /freestanding/.test( triple ) ? 'freestanding' : 'posix'
+	}
+
+	export function $wire_cli_cc( root: string, triple = '', cpu = '' ) {
+		const rt = $node.path.join( root, 'wire/rt' )
+		const platform = $node.path.join( rt, $wire_cli_platform( triple ) )
+		const sources = [ rt, platform ].flatMap( dir => $node.fs.readdirSync( dir ).sort().filter( name => /^[a-z0-9][^.]*\.c$/i.test( name ) ).map( name => $node.path.join( dir, name ) ) )
+		const bare = $wire_cli_platform( triple ) === 'freestanding'
+		const wasm = /^wasm/.test( triple )
+		return [
+			... triple ? [ '-target', triple ] : [],
+			... cpu ? [ `-mcpu=${ cpu }` ] : [],
+			... bare ? [ '-ffreestanding' ] : [],
+			... wasm ? [ '-mllvm', '-wasm-enable-sjlj', '-mexception-handling' ] : [],
+			... wasm && bare ? [ '-Wl,--no-entry' ] : [],
+			'-std=c11', '-O2', `-I${ rt }`, `-I${ platform }`,
+			... sources,
+		]
+	}
+
 	const emitter = 'wire/self/emit'
 
 	function native( root: string, binary: string, mode: Mode, pack: string, uris: string[] ) {
@@ -60,8 +88,7 @@ namespace $ {
 		const out = $node.path.join( root, emitter, '-', 'wire', 'self' )
 		$node.fs.mkdirSync( out, { recursive: true } )
 		$node.fs.writeFileSync( $node.path.join( out, 'main.c' ), stage1 )
-		for( const file of [ 'rt.c', 'rt.h', 'hamt.c', 'hamt.h' ] ) $node.fs.copyFileSync( $node.path.join( root, 'wire/rt', file ), $node.path.join( out, file ) )
-		const cc = $node.child_process.spawnSync( 'zig', [ 'cc', '-std=c11', '-O2', '-o', 'self', 'main.c', 'rt.c', 'hamt.c' ], { cwd: out, stdio: 'inherit' } )
+		const cc = $node.child_process.spawnSync( 'zig', [ 'cc', ... $wire_cli_cc( root ), '-o', 'self', 'main.c' ], { cwd: out, stdio: 'inherit' } )
 		if( cc.status !== 0 ) return cc.status ?? 1
 
 		const stage2 = native( root, $node.path.relative( root, $node.path.join( out, 'self' ) ), 'native', emitter, uris )
@@ -80,13 +107,18 @@ namespace $ {
 		const own = args[0] === 'self'
 		if( own ) args = args.slice( 1 )
 
-		const flag = args.indexOf( '--target' )
-		const triple = flag >= 0 ? args[ flag + 1 ] : undefined
-		if( flag >= 0 ) args = args.filter( ( _, index ) => index !== flag && index !== flag + 1 )
+		const option = ( name: string )=> {
+			const flag = args.indexOf( name )
+			const value = flag >= 0 ? args[ flag + 1 ] : undefined
+			if( flag >= 0 ) args = args.filter( ( _, index ) => index !== flag && index !== flag + 1 )
+			return value
+		}
+		const triple = option( '--target' )
+		const cpu = option( '--cpu' )
 		const [ command, target ] = args
 
 		if( !target || ![ 'build', 'test', 'c' ].includes( command ) ) {
-			console.error( 'usage: wire [self] build|test|c <module> [--target <zig-target>] | wire bootstrap' )
+			console.error( 'usage: wire [self] build|test|c <module> [--target <zig-target>] [--cpu <zig-cpu>] | wire bootstrap' )
 			return 2
 		}
 
@@ -98,7 +130,7 @@ namespace $ {
 		if( own ) {
 			if( !$node.fs.existsSync( $node.path.join( root, emitter, '-', 'native' ) ) && $wire_cli([ 'build', emitter ], root ) !== 0 ) return 1
 			code = native( root, `${ emitter }/-/native`, mode, pack, uris )
-			if( !code.startsWith( '#include "rt.h"' ) ) {
+			if( !code.startsWith( '#include <rt.h>' ) ) {
 				console.error( code )
 				return 1
 			}
@@ -124,10 +156,10 @@ namespace $ {
 		const out = $node.path.join( root, pack, '-', 'wire', mode )
 		$node.fs.mkdirSync( out, { recursive: true } )
 		$node.fs.writeFileSync( $node.path.join( out, 'main.c' ), code )
-		for( const file of [ 'rt.c', 'rt.h', 'hamt.c', 'hamt.h' ] ) $node.fs.copyFileSync( $node.path.join( root, 'wire/rt', file ), $node.path.join( out, file ) )
 
 		const binary = mode === 'test' ? $node.path.join( out, 'test' ) : $node.path.join( root, pack, '-', 'native' )
-		const cc = $node.child_process.spawnSync( 'zig', [ 'cc', ...( triple ? [ '-target', triple ] : [] ), '-std=c11', '-O2', '-o', binary, 'main.c', 'rt.c', 'hamt.c' ], { cwd: out, stdio: 'inherit' } )
+		const natives = $wire_cli_natives( root, uris, mode ).map( uri => $node.path.join( root, uri ) )
+		const cc = $node.child_process.spawnSync( 'zig', [ 'cc', ... $wire_cli_cc( root, triple, cpu ), '-o', binary, 'main.c', ... natives ], { cwd: out, stdio: 'inherit' } )
 		if( cc.status !== 0 ) return cc.status ?? 1
 
 		if( mode === 'test' && !triple ) return $node.child_process.spawnSync( binary, [], { stdio: [ 'ignore', 'inherit', 'inherit' ] } ).status ?? 1

@@ -205,6 +205,8 @@ object $wire_self_parse {
 			: node.kind == "type" ? "(type {node.value}{node.kids.map( spaced ).join( "" )})"
 			: node.kind == "prop" ? "({node.value} {dump( node.kids.at( 0 ) )})"
 			: node.kind == "object" ? "(object {node.value}{node.kids.map( tabbed ).join( "" )})"
+			: node.kind == "foreign" ? "(foreign {node.value} {dump( node.kids.at( 0 ) )} {dump( node.kids.at( 1 ) )})"
+			: node.kind == "foreign_act" ? "(foreign action {node.value} {dump( node.kids.at( 0 ) )}{node.kids.at( 1 ).kind == "auto" ? "" : " {dump( node.kids.at( 1 ) )}"})"
 			: node.kind == "abstract" ? "(abstract {node.value} {dump( node.kids.at( 0 ) )})"
 			: node.kind == "action" ? "(action {node.value} {dump( node.kids.at( 0 ) )} {node.kids.at( 1 ).kids.map( dump ).join( " " )})"
 			: node.kind == "memo" || node.kind == "solid" ? "(memo {head( node )} {dump( node.kids.at( 2 ) )})"
@@ -290,7 +292,17 @@ object $wire_self_parse {
 	}
 
 	act_body( at: int, params: $wire_self_parse_tree ) {
-		return act_end( at, params.node, block( params.end ) )
+		return is( params.end, ":" ) ? act_typed( at, params.node, kind_of( params.end + 1 ) ) : act_rest( at, params.node, node( "auto", "", [], params.end ), params.end )
+	}
+
+	act_typed( at: int, params: $wire_self_parse_node, kind: $wire_self_parse_tree ) {
+		return act_rest( at, params, kind.node, kind.end )
+	}
+
+	act_rest( at: int, params: $wire_self_parse_node, kind: $wire_self_parse_node, end: int ) {
+		return !is( end, "\{" ) ? got( node( "foreign_act", word( at ), [ params, kind ], at ), end )
+			: kind.kind != "auto" ? stop( end, "Only a foreign action has a type" )
+			: act_end( at, params, block( end ) )
 	}
 
 	act_end( at: int, params: $wire_self_parse_node, body: $wire_self_parse_tree ) {
@@ -319,6 +331,7 @@ object $wire_self_parse {
 		return is( end, "=" ) ? stop( end, "Write the body: \{ return … \}" )
 			: is( end, "\{" ) && !is( end + 1, "return" ) ? stop( end + 1, "Expected return" )
 			: is( end, "\{" ) ? memo_end( sort, at, params, kind, expr( end + 2, false ) )
+			: sort == "memo" && braced && kind.kind != "auto" ? got( node( "foreign", word( at ), [ params, kind ], at ), end )
 			: sort == "solid" || braced || kind.kind == "auto" ? stop( end, "Expected \{" )
 			: got( node( "abstract", word( at ), [ kind ], at ), end )
 	}

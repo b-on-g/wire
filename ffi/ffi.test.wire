@@ -1,0 +1,28 @@
+object $wire_ffi_test {
+
+	ffi() {
+		return $wire_ffi()
+	}
+
+	action pure_calls_cross_the_boundary() {
+		assert( ffi.crc( "abc".bytes ) == 891568578 )
+		assert( ffi.scale( 1.5, 4.0 ) == 6.0 )
+		assert( ffi.even( 4 ) )
+		assert( !ffi.even( 3 ) )
+		assert( ffi.greet( "мир" ) == "hi, мир" )
+		assert( ffi.size( "мир" ) == 6 )
+	}
+
+	action memo_reads_pure_foreign() {
+		assert( ffi.label( "wire" ) == "hi, wire, 4 bytes" )
+	}
+
+	action foreign_action_is_an_effect() {
+		ffi.reset()
+		assert( ffi.count( 2 ) == 2 )
+		assert( ffi.count( 3 ) == 5 )
+		ffi.reset()
+		assert( ffi.count( 1 ) == 1 )
+	}
+
+}

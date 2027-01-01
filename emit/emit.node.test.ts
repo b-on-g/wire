@@ -7,9 +7,8 @@ namespace $ {
 
 		const dir = $node.fs.mkdtempSync( $node.path.join( $node.os.tmpdir(), 'wire_' ) )
 		$node.fs.writeFileSync( $node.path.join( dir, 'test.c' ), new $wire_emit( check ).program( mode ) )
-		for( const file of [ 'rt.c', 'rt.h', 'hamt.c', 'hamt.h' ] ) $node.fs.copyFileSync( `wire/rt/${ file }`, $node.path.join( dir, file ) )
 
-		const cc = $node.child_process.spawnSync( 'zig', [ 'cc', '-std=c11', '-O1', '-Werror', '-Wno-unused-variable', '-o', 'test', 'test.c', 'rt.c', 'hamt.c' ], { cwd: dir, encoding: 'utf8' } )
+		const cc = $node.child_process.spawnSync( 'zig', [ 'cc', '-std=c11', '-O1', '-Werror', '-Wno-unused-variable', '-o', 'test', 'test.c', ... [ `-I${ $node.path.resolve( 'wire/rt' ) }`, ... [ 'rt.c', 'hamt.c', 'posix/posix.c' ].map( file => $node.path.resolve( 'wire/rt', file ) ) ] ], { cwd: dir, encoding: 'utf8' } )
 		if( cc.status ) $mol_fail( new Error( cc.stderr ) )
 
 		const run = $node.child_process.spawnSync( './test', [], { cwd: dir, encoding: 'utf8', input } )
@@ -317,7 +316,7 @@ namespace $ {
 
 			const dir = $node.fs.mkdtempSync( $node.path.join( $node.os.tmpdir(), 'wire_' ) )
 			$node.fs.writeFileSync( $node.path.join( dir, 'main.c' ), code )
-			const cc = $node.child_process.spawnSync( 'zig', [ 'cc', '-std=c11', '-O2', `-I${ $node.path.resolve( 'wire/rt' ) }`, '-o', 'native', 'main.c', $node.path.resolve( 'wire/rt/rt.c' ), $node.path.resolve( 'wire/rt/hamt.c' ) ], { cwd: dir, encoding: 'utf8' } )
+			const cc = $node.child_process.spawnSync( 'zig', [ 'cc', '-std=c11', '-O2', `-I${ $node.path.resolve( 'wire/rt' ) }`, '-o', 'native', 'main.c', ... [ 'rt.c', 'hamt.c', 'posix/posix.c' ].map( file => $node.path.resolve( 'wire/rt', file ) ) ], { cwd: dir, encoding: 'utf8' } )
 			const lldb = $node.child_process.spawnSync( 'lldb', [ '-b', '-o', 'b case.native.wire:9', '-o', 'b wire_fail', '-o', 'run', '-o', 'bt', '-o', 'continue', '-o', 'bt', '-o', 'continue', 'native' ], { cwd: dir, encoding: 'utf8' } )
 			$node.fs.rmSync( dir, { recursive: true, force: true } )
 

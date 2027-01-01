@@ -27,8 +27,8 @@ namespace $ {
 	function tests( pack: string, code: string ) {
 		const dir = $node.fs.mkdtempSync( $node.path.join( $node.os.tmpdir(), 'wire_self_emit_' ) )
 		$node.fs.writeFileSync( $node.path.join( dir, 'main.c' ), code )
-		for( const file of [ 'rt.c', 'rt.h', 'hamt.c', 'hamt.h' ] ) $node.fs.copyFileSync( `wire/rt/${ file }`, $node.path.join( dir, file ) )
-		const cc = $node.child_process.spawnSync( 'zig', [ 'cc', '-std=c11', '-O1', '-o', 'test', 'main.c', 'rt.c', 'hamt.c' ], { cwd: dir, encoding: 'utf8' } )
+		const natives = $wire_cli_natives( '.', $wire_cli_files( '.', pack, 'test' ), 'test' ).map( uri => $node.path.resolve( uri ) )
+		const cc = $node.child_process.spawnSync( 'zig', [ 'cc', '-std=c11', '-O1', '-o', 'test', 'main.c', `-I${ $node.path.resolve( 'wire/rt' ) }`, ... [ 'rt.c', 'hamt.c', 'posix/posix.c' ].map( file => $node.path.resolve( 'wire/rt', file ) ), ... natives ], { cwd: dir, encoding: 'utf8' } )
 		$mol_assert_equal( cc.stderr, '' )
 		const run = $node.child_process.spawnSync( './test', [], { cwd: dir, encoding: 'utf8', input: '' } )
 		$node.fs.rmSync( dir, { recursive: true, force: true } )

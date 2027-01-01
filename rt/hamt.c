@@ -1,9 +1,5 @@
 #include "hamt.h"
 
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-
 static const wire_hamt empty = { 0 };
 
 static int32_t bits( uint32_t map ) {

@@ -32,11 +32,17 @@ namespace $ {
 
 			const out = slice.pack().output().resolve( `wire/${ mode }` )
 			const rt = this.root().pack( this.root().dir().resolve( 'wire/rt' ) ).dir()
+			const platform = rt.resolve( 'posix' )
+			const runtime = [ ... rt.sub(), ... platform.sub() ].filter( file => /^[a-z0-9][^.]*\.c$/i.test( file.name() ) )
+
+			const dirs = new Set( [ ... slice.files() ].filter( file => /\.wire$/.test( file.name() ) ).map( file => file.parent() ) )
+			const natives = [ ... dirs ].flatMap( dir => dir.sub() ).filter( file => /^[a-z0-9].*\.c$/i.test( file.name() ) && !/\.web\./.test( file.name() ) && ( mode === 'test' || !/\.test\./.test( file.name() ) ) )
+			for( const file of [ ... rt.sub(), ... natives ] ) if( /^[a-z0-9].*\.[ch]$/i.test( file.name() ) ) file.text()
+			for( const file of runtime ) file.text()
 
 			out.resolve( 'main.c' ).text( code )
-			for( const name of [ 'rt.c', 'rt.h', 'hamt.c', 'hamt.h' ] ) out.resolve( name ).text( rt.resolve( name ).text() )
 
-			this.run( out, [ 'zig', 'cc', '-std=c11', mode === 'test' ? '-O1' : '-O2', '-o', target.path(), 'main.c', 'rt.c', 'hamt.c' ] )
+			this.run( out, [ 'zig', 'cc', '-std=c11', mode === 'test' ? '-O1' : '-O2', `-I${ rt.path() }`, `-I${ platform.path() }`, '-o', target.path(), 'main.c', ... [ ... runtime, ... natives ].map( file => file.path() ) ] )
 			return out.resolve( 'main.c' )
 		}
 

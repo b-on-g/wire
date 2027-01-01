@@ -61,6 +61,8 @@ namespace $ {
 
 		switch( member.kind ) {
 
+			case 'foreign': return `(foreign${ member.effect ? ' action' : '' } ${ member.name } ${ params( member.params ) }${ member.type ? ` ${ type( member.type ) }` : '' })`
+
 			case 'abstract': return `(abstract ${ member.name } ${ type( member.type ) })`
 
 			case 'action': return `(action ${ member.name } ${ params( member.params ) } ${ member.body.map( stmt_dump ).join( ' ' ) })`

@@ -155,6 +155,9 @@ namespace $ {
 				this.next()
 				const name = this.name()
 				const params = this.params()
+				const type = this.is( ':' ) ? ( this.next(), this.type() ) : null
+				if( !this.is( '{' ) ) return { kind: 'foreign', name: name.text, effect: true, params, type, span: name.span }
+				if( type ) this.fail( this.peek(), 'Only a foreign action has a type' )
 				const body = this.block()
 				return { kind: 'action', name: name.text, params, body, span: name.span }
 			}
@@ -176,6 +179,8 @@ namespace $ {
 				this.expect( '}' )
 				return { kind: 'memo', name: name.text, solid, params, type, body, span: name.span }
 			}
+
+			if( !solid && braced && type ) return { kind: 'foreign', name: name.text, effect: false, params, type, span: name.span }
 
 			if( solid || braced || !type ) this.fail( this.peek(), 'Expected {' )
 

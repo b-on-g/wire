@@ -1,10 +1,16 @@
 #pragma once
 
-#include <setjmp.h>
+#ifndef _DEFAULT_SOURCE
+#define _DEFAULT_SOURCE
+#endif
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
+#if __STDC_HOSTED__
+#include <setjmp.h>
+typedef jmp_buf wire_jump;
 #ifdef _WIN32
 #define WIRE_SETJMP( buf ) setjmp( buf )
 #define WIRE_LONGJMP( buf, val ) longjmp( buf, val )
@@ -12,9 +18,20 @@
 #define WIRE_SETJMP( buf ) _setjmp( buf )
 #define WIRE_LONGJMP( buf, val ) _longjmp( buf, val )
 #endif
+#elif defined( __wasm__ )
+typedef void* wire_jump[ 4 ];
+int setjmp( void* buf );
+_Noreturn void longjmp( void* buf, int val );
+#define WIRE_SETJMP( buf ) setjmp( buf )
+#define WIRE_LONGJMP( buf, val ) longjmp( buf, val )
+#else
+typedef void* wire_jump[ 5 ];
+#define WIRE_SETJMP( buf ) __builtin_setjmp( buf )
+#define WIRE_LONGJMP( buf, val ) __builtin_longjmp( buf, 1 )
+#endif
 
 typedef struct wire_frame {
-	jmp_buf jump;
+	wire_jump jump;
 	struct wire_frame* prev;
 } wire_frame;
 
@@ -204,6 +221,7 @@ bool wire_serve( int64_t port );
 bool wire_respond( int64_t index, int64_t status, wire_val body );
 
 wire_val wire_text_lit( const char* bytes, int64_t len );
+wire_val wire_text_c( const char* bytes );
 wire_val wire_text_cat( wire_val left, wire_val right );
 int wire_text_cmp( wire_val left, wire_val right );
 int64_t wire_text_size( wire_val text );
@@ -259,6 +277,9 @@ int64_t wire_list_size( wire_val list );
 wire_val wire_list_join( wire_val list, wire_val separator );
 
 #define WIRE_INLINE static inline __attribute__(( always_inline ))
+
+#define WIRE_TEXT_C( value ) ( ( wire_text* ) ( value ).box )->bytes, ( ( wire_text* ) ( value ).box )->len
+#define WIRE_INTS_C( value ) ( const int64_t* ) ( ( wire_list* ) ( value ).box )->items, ( ( wire_list* ) ( value ).box )->len
 
 #define WIRE_BOXED ( 1u << WIRE_TEXT | 1u << WIRE_LIST | 1u << WIRE_MAYBE | 1u << WIRE_RECORD | 1u << WIRE_DICT )
 
