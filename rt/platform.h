@@ -46,6 +46,7 @@ wire_val wire_text_raw( const char* bytes, int64_t len );
 wire_val wire_text_temp( const char* bytes, int64_t len );
 void wire_wait_on( wire_waiters* waiters );
 void wire_wake_all( wire_waiters* waiters );
+void wire_stale( wire_obj* obj, const wire_member* member, const wire_val* keys );
 
 void* wire_mem_alloc( size_t size );
 void* wire_mem_grow( void* data, size_t size );

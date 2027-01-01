@@ -98,7 +98,7 @@ static void stdin_calc( wire_obj* self, const wire_val* keys, const wire_val* ne
 
 static const wire_type* const stdin_keys[] = { &wire_int_type };
 static const wire_member stdin_member = { "stdin", &wire_maybe_text_type, false, 1, stdin_keys, stdin_calc, 0 };
-static const wire_class stdin_class = { "$wire_stdin", 0, 1, 0 };
+static const wire_class stdin_class = { "$wire_stdin", 0, 2, 0 };
 
 static void stdin_ensure( void ) {
 	if( !input.obj ) input.obj = wire_obj_new( &stdin_class, true );
@@ -858,7 +858,7 @@ bool wire_respond( int64_t index, int64_t status, wire_val body ) {
 
 #endif
 
-wire_val wire_file( wire_val path ) {
+static wire_val file_load( wire_val path ) {
 	FILE* file = fopen( ( ( wire_text* ) path.box )->bytes, "rb" );
 	if( !file ) return ( wire_val ){ .box = NULL };
 
@@ -873,12 +873,29 @@ wire_val wire_file( wire_val path ) {
 	return wire_some_new( &wire_maybe_text_type, text );
 }
 
+static void file_calc( wire_obj* self, const wire_val* keys, const wire_val* next, wire_val* out ) {
+	( void ) self;
+	( void ) next;
+	*out = file_load( keys[ 0 ] );
+}
+
+static const wire_type* const file_keys[] = { &wire_text_type };
+static const wire_member file_member = { "file", &wire_maybe_text_type, false, 1, file_keys, file_calc, 1 };
+
+wire_val wire_file( wire_val path ) {
+	stdin_ensure();
+	return wire_read( input.obj, &file_member, &path, NULL );
+}
+
 bool wire_write( wire_val path, wire_val text ) {
 	FILE* file = fopen( ( ( wire_text* ) path.box )->bytes, "wb" );
 	if( !file ) return false;
 	wire_text* own = ( wire_text* ) text.box;
 	bool ok = fwrite( own->bytes, 1, own->len, file ) == ( size_t ) own->len;
-	return fclose( file ) == 0 && ok;
+	ok = fclose( file ) == 0 && ok;
+	stdin_ensure();
+	wire_stale( input.obj, &file_member, &path );
+	return ok;
 }
 
 int64_t wire_exec( wire_val command, wire_val args ) {
@@ -909,6 +926,8 @@ int64_t wire_exec( wire_val command, wire_val args ) {
 #endif
 
 	free( argv );
+	stdin_ensure();
+	wire_stale( input.obj, &file_member, NULL );
 	return code;
 }
 

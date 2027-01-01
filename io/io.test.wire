@@ -24,6 +24,15 @@ object $wire_io_test {
 		assert( file( path ) == "x" )
 	}
 
+	action memo_follows_write_and_exec() {
+		assert( write( path, "ab" ) )
+		assert( size( path ) == 2 )
+		assert( write( path, "abcd" ) )
+		assert( size( path ) == 4 )
+		assert( exec( "sh", [ "-c", "printf abcdef > {path}" ] ) == 0 )
+		assert( size( path ) == 6 )
+	}
+
 	action write_to_missing_folder_fails() {
 		assert( !write( "/tmp/wire_io_missing/none", "x" ) )
 	}

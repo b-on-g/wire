@@ -1695,6 +1695,16 @@ void wire_wake_all( wire_waiters* waiters ) {
 	wire_mem_free( all.items );
 }
 
+void wire_stale( wire_obj* obj, const wire_member* member, const wire_val* keys ) {
+	wire_map* map = &obj->maps[ member->slot ];
+	if( !keys ) {
+		for( int i = 0; i < map->len; ++i ) mark( map->items[ i ].atom, STALE );
+		return;
+	}
+	int found = map_find( map, member, keys );
+	if( found >= 0 ) mark( map->items[ found ].atom, STALE );
+}
+
 static void say_failed( const char* where, wire_val reason ) {
 	wire_text* text = ( wire_text* ) reason.box;
 	say( 2, "failed at " );
