@@ -337,25 +337,122 @@ __asm__( ".globl __c_longjmp\n.tagtype __c_longjmp i32\n__c_longjmp:\n" );
 
 #endif
 
+static struct {
+	wire_val* lines;
+	int64_t len;
+	int64_t cap;
+	bool eof;
+	bool fresh;
+	wire_waiters waiters;
+	wire_obj* obj;
+	char* bytes;
+	size_t size;
+} input;
+
+static void stdin_calc( wire_obj* self, const wire_val* keys, const wire_val* next, wire_val* out ) {
+	( void ) self;
+	( void ) next;
+	int64_t index = keys[ 0 ].i;
+
+	if( index >= 0 && index < input.len ) {
+		*out = wire_some_new( &wire_maybe_text_type, input.lines[ index ] );
+		return;
+	}
+
+	if( index < 0 || input.eof ) {
+		*out = ( wire_val ){ .box = NULL };
+		return;
+	}
+
+	wire_wait_on( &input.waiters );
+}
+
+static const wire_type* const stdin_keys[] = { &wire_int_type };
+static const wire_member stdin_member = { "stdin", &wire_maybe_text_type, false, 1, stdin_keys, stdin_calc, 0 };
+static const wire_class stdin_class = { "$wire_stdin", 0, 2, 0 };
+
+static void stdin_ensure( void ) {
+	if( !input.obj ) input.obj = wire_obj_new( &stdin_class, true );
+}
+
+wire_val wire_stdin( int64_t index ) {
+	stdin_ensure();
+	wire_val key = { .i = index };
+	return wire_read( input.obj, &stdin_member, &key, NULL );
+}
+
+static void stdin_line( const char* bytes, size_t len ) {
+	if( len && bytes[ len - 1 ] == '\r' ) len -= 1;
+	if( input.len == input.cap ) {
+		input.cap = input.cap * 2 + 16;
+		input.lines = wire_grow( input.lines, sizeof( wire_val ) * input.cap );
+	}
+	input.lines[ input.len++ ] = wire_text_raw( bytes, ( int64_t ) len );
+}
+
+#ifdef __wasm__
+__attribute__(( export_name( "wire_input_bytes" ) ))
+#endif
+char* wire_input_bytes( size_t size ) {
+	if( size > input.size ) {
+		input.bytes = wire_grow( input.bytes, size );
+		input.size = size;
+	}
+	return input.bytes;
+}
+
+#ifdef __wasm__
+__attribute__(( export_name( "wire_input" ) ))
+#endif
+int wire_input( size_t len ) {
+	size_t start = 0;
+	for( size_t at = 0; at <= len; ++at ) {
+		if( at < len && input.bytes[ at ] != '\n' ) continue;
+		if( at > start || at < len ) stdin_line( input.bytes + start, at - start );
+		start = at + 1;
+	}
+	input.fresh = true;
+	wire_wake_all( &input.waiters );
+	return wire_resume();
+}
+
+#ifdef __wasm__
+__attribute__(( export_name( "wire_input_end" ) ))
+#endif
+int wire_input_end( void ) {
+	input.eof = true;
+	input.fresh = true;
+	wire_wake_all( &input.waiters );
+	return wire_resume();
+}
+
 void wire_platform_start( int argc, char** argv ) {
 	( void ) argc;
 	( void ) argv;
+	stdin_ensure();
 }
 
-void wire_platform_test( void ) {}
+void wire_platform_test( void ) {
+	stdin_ensure();
+	input.eof = true;
+}
 
 int wire_platform_pump( void ) {
-	return -1;
+	if( input.fresh ) {
+		input.fresh = false;
+		return 1;
+	}
+	return input.waiters.len ? WIRE_PUMP_YIELD : -1;
 }
 
 void wire_platform_done( void ) {}
 
 int64_t wire_platform_values( void ) {
-	return 0;
+	return input.obj ? input.len + 1 : 0;
 }
 
 int64_t wire_platform_nodes( void ) {
-	return 0;
+	return input.obj ? 1 : 0;
 }
 
 int main( int argc, char** argv );

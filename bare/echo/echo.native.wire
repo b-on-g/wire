@@ -1,0 +1,27 @@
+object $wire_bare_echo {
+
+	solid seen( next?: int ) {
+		return next ?? 0
+	}
+
+	solid sum( next?: int ) {
+		return next ?? 0
+	}
+
+	action main() {
+		print( "жду" )
+		step()
+	}
+
+	action step() {
+		if stdin( seen ) != none {
+			sum( sum + ( ( stdin( seen ) ?? "" ).int ?? 0 ) )
+			print( "{stdin( seen ) ?? ""} {sum}" )
+			seen( seen + 1 )
+			after( step )
+		} else {
+			print( "итог {sum}" )
+		}
+	}
+
+}

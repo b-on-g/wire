@@ -18,7 +18,7 @@
 #endif
 #endif
 
-enum { WIRE_POOL_STEP = 16, WIRE_POOL_MAX = 512 };
+enum { WIRE_POOL_STEP = 16, WIRE_POOL_MAX = 512, WIRE_PUMP_YIELD = -2 };
 
 typedef struct {
 	void* free[ WIRE_POOL_MAX / WIRE_POOL_STEP + 1 ];
@@ -58,6 +58,7 @@ double wire_float_parse( const char* bytes, const char** end );
 void wire_platform_start( int argc, char** argv );
 void wire_platform_test( void );
 int wire_platform_pump( void );
+int wire_resume( void );
 void wire_platform_done( void );
 int64_t wire_platform_values( void );
 int64_t wire_platform_nodes( void );

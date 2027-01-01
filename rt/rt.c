@@ -2238,9 +2238,7 @@ static bool attempt( wire_task* task ) {
 	return true;
 }
 
-static void run( wire_obj* root, wire_action action ) {
-	tasks_push( &tasks, ( wire_task ){ root, root->node, action, NULL, 0, 0 } );
-
+static bool run_loop( bool yield ) {
 	while( true ) {
 
 		if( tasks.len ) {
@@ -2252,22 +2250,33 @@ static void run( wire_obj* root, wire_action action ) {
 
 		if( suspended.len ) {
 			int got = wire_platform_pump();
+			if( got == WIRE_PUMP_YIELD && yield ) return false;
 			if( got < 0 ) wire_panic( "tasks wait forever" );
 			if( got ) while( suspended.len ) tasks_push( &tasks, tasks_pop( &suspended ) );
 			continue;
 		}
 
-		break;
+		return true;
 	}
+}
 
+static void run_end( wire_obj* root ) {
 	wire_obj_destroy( root );
 	wire_platform_done();
 	wire_sync();
 }
 
-int wire_main( const wire_class* cls, wire_action action, int argc, char** argv ) {
-	wire_platform_start( argc, argv );
-	run( wire_obj_new( cls, true ), action );
+static void run( wire_obj* root, wire_action action ) {
+	tasks_push( &tasks, ( wire_task ){ root, root->node, action, NULL, 0, 0 } );
+	run_loop( false );
+	run_end( root );
+}
+
+static wire_obj* main_root = NULL;
+
+static int main_end( void ) {
+	run_end( main_root );
+	main_root = NULL;
 
 	int64_t leaked_values = wire_live - wire_platform_values();
 	int64_t leaked_nodes = wire_alive() - wire_platform_nodes();
@@ -2282,6 +2291,19 @@ int wire_main( const wire_class* cls, wire_action action, int argc, char** argv 
 	}
 
 	return wire_failures ? 1 : ( int ) exit_code;
+}
+
+int wire_resume( void ) {
+	if( !main_root ) return -1;
+	if( !run_loop( true ) ) return -1;
+	return main_end();
+}
+
+int wire_main( const wire_class* cls, wire_action action, int argc, char** argv ) {
+	wire_platform_start( argc, argv );
+	main_root = wire_obj_new( cls, true );
+	tasks_push( &tasks, ( wire_task ){ main_root, main_root->node, action, NULL, 0, 0 } );
+	return wire_resume();
 }
 
 int wire_test( const char* name, const wire_class* cls, wire_action action ) {

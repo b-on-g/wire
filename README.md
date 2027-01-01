@@ -142,6 +142,14 @@ void wire_platform_write( int stream, const char* bytes, size_t len );
 
 `stream` 1 — вывод, 2 — ошибки. Необязательно переопределить `wire_platform_halt( int code )` (по умолчанию `__builtin_trap`), `char wire_arena[]` и `size_t wire_arena_size` (по умолчанию 1 МиБ на wasm и 16 КиБ на остальных). Пик и текущий объём арены отдают `wire_arena_peak()` и `wire_arena_live()`, на wasm они экспортируются. Вход — `wire_start()`, он зовёт `main`.
 
+Ввод на freestanding даёт хозяин: `stdin( n )` ждёт, как на POSIX, но вместо чтения файла рантайм возвращается к хозяину, `wire_start()` отдаёт -1, граф и состояние остаются жить. `wire_input_bytes( len )` даёт буфер в памяти программы, `wire_input( len )` добавляет записанные туда строки (каждый вызов — целые строки, хвост без `\n` тоже строка) и продолжает задачи, `wire_input_end()` — конец ввода. Оба отдают -1, пока программа ждёт, и код выхода, когда задачи кончились. Так браузер ведёт программу событиями: клик — строка на вход, вывод — через крючок. Пример — `wire/bare/echo`.
+
+```js
+const bytes = new TextEncoder().encode( 'click' )
+new Uint8Array( memory.buffer, exports.wire_input_bytes( bytes.length ), bytes.length ).set( bytes )
+exports.wire_input( bytes.length )
+```
+
 Встроенные, которых нет на платформе (`read`, `write`, `files`, `exec`, `serve`, `args` и прочие), дают ошибку линковки с их именем: `ld.lld: error: undefined symbol: wire_serve`. Проверка типов о платформе не знает, поэтому ошибка при сборке, а не при проверке.
 
 wasm без ОС, запуск в node:
