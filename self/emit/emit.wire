@@ -36,6 +36,12 @@ type $wire_self_emit_slot {
 	index: int
 }
 
+type $wire_self_emit_spot {
+	row: int
+	col: int
+	path: list text
+}
+
 type $wire_self_emit_shape {
 	name: text
 	kinds: list $wire_self_check_kind
@@ -589,7 +595,7 @@ object $wire_self_emit_member {
 			: ref == "write" || ref == "exec" || ref == "serve" || ref == "exit" || ref == "respond" ? code.effectful( out, ref, values( arg_nodes( expr, 0, arity( expr ) ), [], 0, st ) )
 			: ref == "foreign" ? foreign_at( expr, out, values( arg_nodes( expr, 0, arity( expr ) ), wants( expr ), 0, st ) )
 			: ref == "list" ? listed( expr, out, inner, target_of( expr, st, inner ) )
-			: ref == "dict" ? dict_call( expr, out, call_kind( expr, inner ), target_of( expr, st, inner ) )
+			: ref == "dict" ? dict_call( expr, out, call_kind( expr, inner ), target_of( expr, st, inner ), inner )
 			: code.text_op( out, op( expr ), call_kind( expr, inner ), target_of( expr, st, inner ), values( arg_nodes( expr, 0, arity( expr ) ), [], 0, code.state( target_of( expr, st, inner ) ) ) )
 	}
 
@@ -631,14 +637,68 @@ object $wire_self_emit_member {
 		return code.named( code.typed( code.line( code.seq( head, code.tabbed( code.line( ex( arg( expr, 0 ), code.state( head ) ), "wire_trap_end( &{trap} );" ) ) ), "\} else {out} = wire_trap_catch( &{trap}, {code.ty( of( expr ) )} );" ), of( expr ) ), out )
 	}
 
-	dict_call( expr: $wire_self_parse_node, out: text, kind: $wire_self_check_kind, target: $wire_self_emit_part ): $wire_self_emit_part {
+	dict_call( expr: $wire_self_parse_node, out: text, kind: $wire_self_check_kind, target: $wire_self_emit_part, inner: text ): $wire_self_emit_part {
 		return op( expr ) == "get" ? code.dict_get( out, kind, target, ex( arg( expr, 0 ), code.state( target ) ) )
-			: dict_key( expr, out, kind, target, value( arg( expr, 0 ), kind.kids.at( 0 ), code.state( target ) ) )
+			: dict_key( expr, out, kind, target, value( arg( expr, 0 ), kind.kids.at( 0 ), code.state( target ) ), own( expr.kids.at( 0 ).kids.at( 0 ), inner, target.out ) )
 	}
 
-	dict_key( expr: $wire_self_parse_node, out: text, kind: $wire_self_check_kind, target: $wire_self_emit_part, key: $wire_self_emit_part ): $wire_self_emit_part {
-		return op( expr ) == "drop" ? code.dict_drop( out, kind, target, key )
-			: code.dict_set( out, kind, target, key, value( arg( expr, 1 ), kind.kids.at( 1 ), code.state( key ) ) )
+	dict_key( expr: $wire_self_parse_node, out: text, kind: $wire_self_check_kind, target: $wire_self_emit_part, key: $wire_self_emit_part, flag: text ): $wire_self_emit_part {
+		return op( expr ) == "drop" ? code.dict_drop( out, kind, target, key, flag )
+			: code.dict_set( out, kind, target, key, value( arg( expr, 1 ), kind.kids.at( 1 ), code.state( key ) ), flag )
+	}
+
+	fresh( expr: $wire_self_parse_node ) {
+		return expr.kind == "list" || expr.kind == "dict" || expr.kind == "text"
+			|| expr.kind == "binary" && expr.value == "+" && of( expr.kids.at( 0 ) ).kind == "text"
+			|| expr.kind == "call" && expr.kids.at( 0 ).kind == "field" && expr.kids.at( 0 ).value == "." && fresh_call( expr )
+	}
+
+	fresh_call( expr: $wire_self_parse_node ) {
+		return check.call_ref( expr ) == "dict" ? op( expr ) == "set" || op( expr ) == "drop"
+			: check.call_ref( expr ) == "list" && ( op( expr ) == "map" || op( expr ) == "sort" || op( expr ) == "filter" || op( expr ) == "drop" || op( expr ) == "upsert" )
+	}
+
+	own( expr: $wire_self_parse_node, inner: text, c: text ) {
+		return inner != "" ? ""
+			: fresh( expr ) ? "true"
+			: expr.kind == "name" && check.pure && check.ref_kind( expr ) == "param" && alone( expr ) ? "wire_mine( {c} )"
+			: ""
+	}
+
+	uses( expr: $wire_self_parse_node, name: text, path: list text ): list $wire_self_emit_spot {
+		return expr.kind == "name" ? ( expr.value == name && check.ref_kind( expr ) == "param" ? [ $wire_self_emit_spot{ row: expr.row, col: expr.col, path } ] : [] )
+			: expr.kind == "short" ? ( expr.value == name ? [ $wire_self_emit_spot{ row: expr.row, col: expr.col, path } ] : [] )
+			: expr.kind == "cond" ? [ ... uses( expr.kids.at( 0 ), name, [ ... path, "c" ] ), ... uses( expr.kids.at( 1 ), name, [ ... path, "t" ] ), ... uses( expr.kids.at( 2 ), name, [ ... path, "e" ] ) ]
+			: expr.kind == "field" ? uses( expr.kids.at( 0 ), name, [ ... path, "k" ] )
+			: kid_uses( expr, name, path, expr.kind == "call" && expr.kids.at( 0 ).kind == "name" ? 1 : 0 )
+	}
+
+	kid_uses( expr: $wire_self_parse_node, name: text, path: list text, at: int ): list $wire_self_emit_spot {
+		return at >= expr.kids.size ? [] : [ ... uses( expr.kids.at( at ), name, [ ... path, "k{at}" ] ), ... kid_uses( expr, name, path, at + 1 ) ]
+	}
+
+	spots( name: text ) {
+		return uses( check.body, name, [] )
+	}
+
+	spot_at( expr: $wire_self_parse_node, at: int ): int {
+		return at >= spots( expr.value ).size ? -1
+			: spots( expr.value ).at( at ).row == expr.row && spots( expr.value ).at( at ).col == expr.col ? at
+			: spot_at( expr, at + 1 )
+	}
+
+	alone( expr: $wire_self_parse_node ) {
+		return spot_at( expr, 0 ) >= 0 && apart_all( expr, spots( expr.value ).at( spot_at( expr, 0 ) ).path, 0 )
+	}
+
+	apart_all( expr: $wire_self_parse_node, mine: list text, at: int ): bool {
+		return at >= spots( expr.value ).size || ( at == spot_at( expr, 0 ) || apart( mine, spots( expr.value ).at( at ).path, 0 ) ) && apart_all( expr, mine, at + 1 )
+	}
+
+	apart( mine: list text, other: list text, at: int ): bool {
+		return at >= mine.size || at >= other.size ? false
+			: mine.at( at ) == other.at( at ) ? apart( mine, other, at + 1 )
+			: ( mine.at( at ) == "t" || mine.at( at ) == "e" ) && ( other.at( at ) == "c" || other.at( at ) == "t" || other.at( at ) == "e" )
 	}
 
 	callee_owner( expr: $wire_self_parse_node ) {
@@ -705,18 +765,20 @@ object $wire_self_emit_member {
 		return op( expr ) == "join" ? code.joined( out, items, ex( arg( expr, 0 ), code.state( items ) ) )
 			: op( expr ) == "get" ? code.got( out, call_kind( expr, inner ), items, ex( arg( expr, 0 ), code.state( items ) ) )
 			: op( expr ) == "at" ? code.item( out, where( expr.kids.at( 0 ) ), items, ex( arg( expr, 0 ), code.state( items ) ) )
-			: walk( expr, out, call_kind( expr, inner ), items.out, fn_part( expr, code.state( items ) ).out, code.typed( code.seq( items, fn_part( expr, code.state( items ) ) ), call_kind( expr, inner ) ) )
+			: walk( expr, out, call_kind( expr, inner ), items.out, fn_part( expr, code.state( items ) ).out, code.typed( code.seq( items, fn_part( expr, code.state( items ) ) ), call_kind( expr, inner ) ), own( expr.kids.at( 0 ).kids.at( 0 ), inner, items.out ) )
 	}
 
-	walk( expr: $wire_self_parse_node, out: text, kind: $wire_self_check_kind, items: text, who: text, base: $wire_self_emit_part ): $wire_self_emit_part {
+	walk( expr: $wire_self_parse_node, out: text, kind: $wire_self_check_kind, items: text, who: text, base: $wire_self_emit_part, flag: text ): $wire_self_emit_part {
 		return op( expr ) == "map" || op( expr ) == "sort" ? code.fill( base, out, "wire_val {out} = wire_list_{op( expr )}( {head( expr, kind, items, who )} );" )
 			: op( expr ) == "fold" ? code.around( code.seq( base, value( arg( expr, 1 ), fn_check( expr ).value, code.state( base ) ) ), out, "wire_list_fold( {head( expr, kind, items, who )}, ", " )" )
+			: op( expr ) == "drop" && scan( expr ) != "" && flag != "" ? code.around( code.seq( base, value( arg( expr, 1 ), fn_check( expr ).value, code.state( base ) ) ), out, "wire_list_drop_pure_own( {code.ty( kind )}, {items}, {who}, {scan( expr )}, ", ", {flag} )" )
 			: ( op( expr ) == "find" || op( expr ) == "drop" ) && scan( expr ) != "" ? code.around( code.seq( base, value( arg( expr, 1 ), fn_check( expr ).value, code.state( base ) ) ), out, "wire_list_{op( expr )}_pure( {code.ty( kind )}, {items}, {who}, {scan( expr )}, ", " )" )
 			: op( expr ) == "find" || op( expr ) == "drop" ? code.around( code.seq( base, value( arg( expr, 1 ), fn_check( expr ).value, code.state( base ) ) ), out, "wire_list_{op( expr )}( {head( expr, kind, items, who )}, ", " )" )
+			: op( expr ) == "filter" && scan( expr ) != "" && flag != "" ? code.fill( base, out, "wire_val {out} = wire_list_drop_pure_own( {code.ty( kind )}, {items}, {who}, {scan( expr )}, ( wire_val )\{ .b = false \}, {flag} );" )
 			: op( expr ) == "filter" && scan( expr ) != "" ? code.fill( base, out, "wire_val {out} = wire_list_drop_pure( {code.ty( kind )}, {items}, {who}, {scan( expr )}, ( wire_val )\{ .b = false \} );" )
 			: op( expr ) == "filter" ? code.fill( base, out, "wire_val {out} = wire_list_drop( {head( expr, kind, items, who )}, ( wire_val )\{ .b = false \} );" )
 			: op( expr ) == "any" || op( expr ) == "all" ? code.fill( base, out, "wire_val {out} = \{ .b = {scanned( expr, items, who )} {op( expr ) == "all" ? "<" : ">="} 0 \};" )
-			: upsert( expr, out, kind, items, who, value( arg( expr, 1 ), fn_check( expr ).value, code.state( base ) ), base )
+			: upsert( expr, out, kind, items, who, value( arg( expr, 1 ), fn_check( expr ).value, code.state( base ) ), base, flag )
 	}
 
 	scanned( expr: $wire_self_parse_node, items: text, who: text ) {
@@ -725,10 +787,12 @@ object $wire_self_emit_member {
 			: "wire_list_index( {items}, {who}, &M_{code.bare( fn_owner( expr ) )}__{fn_name( expr )}, ( wire_val )\{ .b = {op( expr ) == "all" ? "false" : "true"} \} )"
 	}
 
-	upsert( expr: $wire_self_parse_node, out: text, kind: $wire_self_check_kind, items: text, who: text, key: $wire_self_emit_part, base: $wire_self_emit_part ): $wire_self_emit_part {
-		return code.around( code.seq( code.seq( base, key ), value( arg( expr, 2 ), kind.kids.at( 0 ), code.state( key ) ) ), out, scan( expr ) != ""
+	upsert( expr: $wire_self_parse_node, out: text, kind: $wire_self_check_kind, items: text, who: text, key: $wire_self_emit_part, base: $wire_self_emit_part, flag: text ): $wire_self_emit_part {
+		return code.around( code.seq( code.seq( base, key ), value( arg( expr, 2 ), kind.kids.at( 0 ), code.state( key ) ) ), out, scan( expr ) != "" && flag != ""
+			? "wire_list_upsert_pure_own( {code.ty( kind )}, {items}, {who}, {scan( expr )}, {key.out}, "
+			: scan( expr ) != ""
 			? "wire_list_upsert_pure( {code.ty( kind )}, {items}, {who}, {scan( expr )}, {key.out}, "
-			: "wire_list_upsert( {head( expr, kind, items, who )}, {key.out}, ", " )" )
+			: "wire_list_upsert( {head( expr, kind, items, who )}, {key.out}, ", scan( expr ) != "" && flag != "" ? ", {flag} )" : " )" )
 	}
 
 	make_at( expr: $wire_self_parse_node, out: text, st: $wire_self_emit_state ): $wire_self_emit_part {
@@ -851,7 +915,7 @@ object $wire_self_emit_member {
 
 	arith( expr: $wire_self_parse_node, out: text, left: $wire_self_emit_part, right: $wire_self_emit_part ): $wire_self_emit_part {
 		return expr.value == "==" || expr.value == "!=" ? equal( expr, out, right.out, code.coerce( code.named( code.seq( left, right ), left.out ), of( expr.kids.at( 0 ) ), united( expr ) ) )
-			: code.fill( code.seq( left, right ), out, code.operate( expr.value, of( expr.kids.at( 0 ) ).kind, left.out, right.out, out ) )
+			: code.fill( code.seq( left, right ), out, code.operate( expr.value, of( expr.kids.at( 0 ) ).kind, left.out, right.out, out, of( expr.kids.at( 0 ) ).kind == "text" ? own( expr.kids.at( 0 ), "", left.out ) : "" ) )
 	}
 
 	equal( expr: $wire_self_parse_node, out: text, right: text, left: $wire_self_emit_part ): $wire_self_emit_part {
@@ -1029,12 +1093,16 @@ object $wire_self_emit_code {
 		return fill( seq( typed( target, kind ), key ), out, "wire_val {out} = wire_dict_get( {ty( kind )}, {target.out}, {key.out} );" )
 	}
 
-	dict_drop( out: text, kind: $wire_self_check_kind, target: $wire_self_emit_part, key: $wire_self_emit_part ) {
-		return fill( typed( seq( target, key ), kind ), out, "wire_val {out} = wire_dict_drop( {ty( kind )}, {target.out}, {key.out} );" )
+	dict_drop( out: text, kind: $wire_self_check_kind, target: $wire_self_emit_part, key: $wire_self_emit_part, flag: text ) {
+		return fill( typed( seq( target, key ), kind ), out, flag == ""
+			? "wire_val {out} = wire_dict_drop( {ty( kind )}, {target.out}, {key.out} );"
+			: "wire_val {out} = wire_dict_drop_own( {ty( kind )}, {target.out}, {key.out}, {flag} );" )
 	}
 
-	dict_set( out: text, kind: $wire_self_check_kind, target: $wire_self_emit_part, key: $wire_self_emit_part, item: $wire_self_emit_part ) {
-		return fill( typed( seq( seq( target, key ), item ), kind ), out, "wire_val {out} = wire_dict_set( {ty( kind )}, {target.out}, {key.out}, {item.out} );" )
+	dict_set( out: text, kind: $wire_self_check_kind, target: $wire_self_emit_part, key: $wire_self_emit_part, item: $wire_self_emit_part, flag: text ) {
+		return fill( typed( seq( seq( target, key ), item ), kind ), out, flag == ""
+			? "wire_val {out} = wire_dict_set( {ty( kind )}, {target.out}, {key.out}, {item.out} );"
+			: "wire_val {out} = wire_dict_set_own( {ty( kind )}, {target.out}, {key.out}, {item.out}, {flag} );" )
 	}
 
 	dict_new( out: text, kind: $wire_self_check_kind, size: int, pairs: $wire_self_emit_part ) {
@@ -1110,8 +1178,9 @@ object $wire_self_emit_code {
 		return kind == "float" ? "f" : kind == "bool" ? "b" : "i"
 	}
 
-	operate( op: text, kind: text, left: text, right: text, out: text ) {
+	operate( op: text, kind: text, left: text, right: text, out: text, flag: text ) {
 		return op == "<" || op == "<=" || op == ">" || op == ">=" ? ( kind == "text" ? "wire_val {out} = \{ .b = wire_text_cmp( {left}, {right} ) {op} 0 \};" : "wire_val {out} = \{ .b = {left}.{field( kind )} {op} {right}.{field( kind )} \};" )
+			: kind == "text" && flag != "" ? "wire_val {out} = wire_text_cat_own( {left}, {right}, {flag} );"
 			: kind == "text" ? "wire_val {out} = wire_text_cat( {left}, {right} );"
 			: op == "%" && kind == "float" ? "wire_val {out} = \{ .f = fmod( {left}.f, {right}.f ) \};"
 			: "wire_val {out} = \{ .{field( kind )} = {left}.{field( kind )} {op} {right}.{field( kind )} \};"

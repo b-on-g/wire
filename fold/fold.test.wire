@@ -22,6 +22,29 @@ object $wire_fold_test {
 		return acc == none || item.size > ( acc ?? "" ).size ? item : acc
 	}
 
+	glue( acc: text, item: text ) {
+		return acc + item
+	}
+
+	prefix() {
+		return "ab" + "cd" + "ef"
+	}
+
+	spelled() {
+		return [ "x", "y", "z" ].fold( glue, prefix )
+	}
+
+	action text_grows_in_place() {
+		assert( [ "a", "b", "c", "d" ].fold( glue, "" ) == "abcd" )
+		assert( [ "a", "b" ].fold( glue, "x" ) == "xab" )
+		assert( "x" == "x" + "" )
+		assert( "{prefix}!" + "1" + "2" == "abcdef!12" )
+		assert( spelled == "abcdefxyz" )
+		assert( prefix == "abcdef" )
+		assert( prefix.size == 6 )
+		assert( [ "é", "ü" ].fold( glue, "" ).size == 2 )
+	}
+
 	action sums_in_order() {
 		assert( [ 1, 2, 3, 4 ].fold( add, 10 ) == 20 )
 		assert( [].fold( add, 7 ) == 7 )

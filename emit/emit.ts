@@ -14,7 +14,10 @@ namespace $ {
 		lines: string[]
 		params: Map< string, Param >
 		owner: Owner
+		member?: Member
 	}
+
+	type Spot = { expr: Expr, path: string[] }
 
 	const kinds: { [ kind: string ]: string } = {
 		int: 'WIRE_INT',
@@ -240,7 +243,7 @@ namespace $ {
 
 		memo( owner: Owner, member: Exclude< Member, { kind: 'action' | 'foreign' } > ) {
 			const name = `${ this.c( owner.name ) }__${ member.name }`
-			const ctx: Ctx = { lines: [], params: new Map, owner }
+			const ctx: Ctx = { lines: [], params: new Map, owner, member }
 
 			if( member.kind === 'abstract' ) {
 				ctx.lines.push( `self->binds[ ${ this.binds.get( member ) } ]( self, out );` )
@@ -329,6 +332,88 @@ namespace $ {
 			const array = this.temp()
 			ctx.lines.push( `wire_val ${ array }[] = { ${ values.join( ', ' ) } };` )
 			return array
+		}
+
+		fresh( expr: Expr ): boolean {
+			switch( expr.kind ) {
+				case 'list': case 'dict': return true
+				case 'text': return expr.parts.some( part => typeof part !== 'string' )
+				case 'binary': return expr.op === '+' && this.of( expr.left ).kind === 'text'
+				case 'call': {
+					if( expr.callee.kind !== 'field' || expr.callee.maybe ) return false
+					const ref = this.check.refs.get( expr )!
+					if( ref.kind === 'dict' ) return ref.op === 'set' || ref.op === 'drop'
+					if( ref.kind === 'list' ) return [ 'map', 'sort', 'filter', 'drop', 'upsert' ].includes( ref.op )
+					return false
+				}
+			}
+			return false
+		}
+
+		spotted = new Map< Member, Map< string, Spot[] > >()
+
+		spots( member: Member, name: string ) {
+			let named = this.spotted.get( member )
+			if( !named ) this.spotted.set( member, named = new Map )
+			let found = named.get( name )
+			if( found ) return found
+			found = []
+			named.set( name, found )
+
+			const walk = ( expr: Expr, path: string[] ): void => {
+				const kid = ( value: Expr, step: string ) => walk( value, [ ... path, step ] )
+				switch( expr.kind ) {
+					case 'name':
+						if( expr.name === name && this.check.refs.get( expr )?.kind === 'param' ) found!.push({ expr, path })
+						return
+					case 'text': return expr.parts.forEach( ( part, index ) => typeof part === 'string' || kid( part, `k${ index }` ) )
+					case 'list': return expr.items.forEach( ( item, index ) => kid( item, `k${ index }` ) )
+					case 'spread': return kid( expr.value, 'k0' )
+					case 'dict': return expr.entries.forEach( ( entry, index ) => {
+						kid( entry.key, `k${ index }a` )
+						kid( entry.value, `k${ index }b` )
+					} )
+					case 'make': return expr.entries.forEach( ( entry, index ) => {
+						if( entry.kind !== 'short' ) return kid( entry.value!, `k${ index }` )
+						if( entry.name === name ) found!.push({ expr: entry.value!, path: [ ... path, `k${ index }` ] })
+					} )
+					case 'call':
+						if( expr.callee.kind === 'field' ) kid( expr.callee.target, 'k0' )
+						return expr.args.forEach( ( arg, index ) => kid( arg, `k${ index + 1 }` ) )
+					case 'field': return kid( expr.target, 'k0' )
+					case 'unary': return kid( expr.value, 'k0' )
+					case 'binary':
+						kid( expr.left, 'k0' )
+						return kid( expr.right, 'k1' )
+					case 'cond':
+						kid( expr.test, 'c' )
+						kid( expr.then, 't' )
+						return kid( expr.else, 'e' )
+				}
+			}
+
+			if( member.kind === 'memo' ) walk( member.body, [] )
+			return found
+		}
+
+		apart( mine: string[], other: string[] ) {
+			for( let index = 0; index < mine.length && index < other.length; ++index ) {
+				if( mine[ index ] === other[ index ] ) continue
+				return [ 't', 'e' ].includes( mine[ index ] ) && [ 'c', 't', 'e' ].includes( other[ index ] )
+			}
+			return false
+		}
+
+		own( expr: Expr, ctx: Ctx, c: string ) {
+			if( this.unwrapped.has( expr ) ) return ''
+			if( this.fresh( expr ) ) return 'true'
+			if( expr.kind !== 'name' || !ctx.member || !this.check.pure( ctx.member ) ) return ''
+			if( this.check.refs.get( expr )?.kind !== 'param' ) return ''
+			const spots = this.spots( ctx.member, expr.name )
+			const mine = spots.find( spot => spot.expr === expr )
+			if( !mine ) return ''
+			if( !spots.every( spot => spot === mine || this.apart( mine.path, spot.path ) ) ) return ''
+			return `wire_mine( ${ c } )`
 		}
 
 		target( ctx: Ctx, callee: Expr ) {
@@ -642,7 +727,8 @@ namespace $ {
 			if( ref.kind === 'list' ) return this.list_call( expr, ref.op, ctx, out )
 
 			if( ref.kind === 'dict' ) {
-				const dict = this.expr( ( expr.callee as Field ).target, ctx )
+				const target = ( expr.callee as Field ).target
+				const dict = this.expr( target, ctx )
 				const type = this.of( expr )
 				if( ref.op === 'get' ) {
 					push( `wire_val ${ out } = wire_dict_get( ${ this.type( type ) }, ${ dict }, ${ this.expr( expr.args[0], ctx ) } );` )
@@ -650,12 +736,15 @@ namespace $ {
 				}
 				const shape = type as Extract< Type, { kind: 'dict' } >
 				const key = this.coerce( ctx, this.expr( expr.args[0], ctx ), this.of( expr.args[0] ), shape.key )
+				const own = this.own( target, ctx, dict )
 				if( ref.op === 'drop' ) {
-					push( `wire_val ${ out } = wire_dict_drop( ${ this.type( type ) }, ${ dict }, ${ key } );` )
+					if( own ) push( `wire_val ${ out } = wire_dict_drop_own( ${ this.type( type ) }, ${ dict }, ${ key }, ${ own } );` )
+					else push( `wire_val ${ out } = wire_dict_drop( ${ this.type( type ) }, ${ dict }, ${ key } );` )
 					return out
 				}
 				const value = this.coerce( ctx, this.expr( expr.args[1], ctx ), this.of( expr.args[1] ), shape.item )
-				push( `wire_val ${ out } = wire_dict_set( ${ this.type( type ) }, ${ dict }, ${ key }, ${ value } );` )
+				if( own ) push( `wire_val ${ out } = wire_dict_set_own( ${ this.type( type ) }, ${ dict }, ${ key }, ${ value }, ${ own } );` )
+				else push( `wire_val ${ out } = wire_dict_set( ${ this.type( type ) }, ${ dict }, ${ key }, ${ value } );` )
 				return out
 			}
 
@@ -742,6 +831,7 @@ namespace $ {
 			const callee = expr.callee as Field
 			const list = this.expr( callee.target, ctx )
 			const type = this.of( expr )
+			const own = [ 'drop', 'filter', 'upsert' ].includes( op ) ? this.own( callee.target, ctx, list ) : ''
 
 			if( op === 'join' ) {
 				push( `wire_val ${ out } = wire_list_join( ${ list }, ${ this.expr( expr.args[0], ctx ) } );` )
@@ -775,12 +865,14 @@ namespace $ {
 				}
 				case 'drop': {
 					const key = value_of( 1, fn.value )
-					if( fn.scan ) push( `wire_val ${ out } = wire_list_drop_pure( ${ this.type( type ) }, ${ list }, ${ fn.owner }, ${ fn.scan }, ${ key } );` )
+					if( fn.scan && own ) push( `wire_val ${ out } = wire_list_drop_pure_own( ${ this.type( type ) }, ${ list }, ${ fn.owner }, ${ fn.scan }, ${ key }, ${ own } );` )
+					else if( fn.scan ) push( `wire_val ${ out } = wire_list_drop_pure( ${ this.type( type ) }, ${ list }, ${ fn.owner }, ${ fn.scan }, ${ key } );` )
 					else push( `wire_val ${ out } = wire_list_drop( ${ head }, ${ key } );` )
 					break
 				}
 				case 'filter': {
-					if( fn.scan ) push( `wire_val ${ out } = wire_list_drop_pure( ${ this.type( type ) }, ${ list }, ${ fn.owner }, ${ fn.scan }, ( wire_val ){ .b = false } );` )
+					if( fn.scan && own ) push( `wire_val ${ out } = wire_list_drop_pure_own( ${ this.type( type ) }, ${ list }, ${ fn.owner }, ${ fn.scan }, ( wire_val ){ .b = false }, ${ own } );` )
+					else if( fn.scan ) push( `wire_val ${ out } = wire_list_drop_pure( ${ this.type( type ) }, ${ list }, ${ fn.owner }, ${ fn.scan }, ( wire_val ){ .b = false } );` )
 					else push( `wire_val ${ out } = wire_list_drop( ${ head }, ( wire_val ){ .b = false } );` )
 					break
 				}
@@ -793,7 +885,8 @@ namespace $ {
 				case 'upsert': {
 					const item = ( type as { item: Type } ).item
 					const key = value_of( 1, fn.value )
-					if( fn.scan ) push( `wire_val ${ out } = wire_list_upsert_pure( ${ this.type( type ) }, ${ list }, ${ fn.owner }, ${ fn.scan }, ${ key }, ${ value_of( 2, item ) } );` )
+					if( fn.scan && own ) push( `wire_val ${ out } = wire_list_upsert_pure_own( ${ this.type( type ) }, ${ list }, ${ fn.owner }, ${ fn.scan }, ${ key }, ${ value_of( 2, item ) }, ${ own } );` )
+					else if( fn.scan ) push( `wire_val ${ out } = wire_list_upsert_pure( ${ this.type( type ) }, ${ list }, ${ fn.owner }, ${ fn.scan }, ${ key }, ${ value_of( 2, item ) } );` )
 					else push( `wire_val ${ out } = wire_list_upsert( ${ head }, ${ key }, ${ value_of( 2, item ) } );` )
 					break
 				}
@@ -912,7 +1005,8 @@ namespace $ {
 			switch( expr.op ) {
 
 				case '+': case '-': case '*': case '/': case '%':
-					if( left_type.kind === 'text' ) push( `wire_val ${ out } = wire_text_cat( ${ left }, ${ right } );` )
+					if( left_type.kind === 'text' && this.own( expr.left, ctx, left ) ) push( `wire_val ${ out } = wire_text_cat_own( ${ left }, ${ right }, ${ this.own( expr.left, ctx, left ) } );` )
+					else if( left_type.kind === 'text' ) push( `wire_val ${ out } = wire_text_cat( ${ left }, ${ right } );` )
 					else if( expr.op === '%' && field === 'f' ) push( `wire_val ${ out } = { .f = fmod( ${ left }.f, ${ right }.f ) };` )
 					else push( `wire_val ${ out } = { .${ field } = ${ left }.${ field } ${ expr.op } ${ right }.${ field } };` )
 					return out

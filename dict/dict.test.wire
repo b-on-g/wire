@@ -101,6 +101,80 @@ object $wire_dict_test {
 		assert( fill( [:], 2000 ).keys.get( 1999 ) == 2000 )
 	}
 
+	put( acc: dict int int, key: int ) {
+		return acc.set( key, key * 2 )
+	}
+
+	cut( acc: dict int int, key: int ) {
+		return acc.drop( key )
+	}
+
+	first_seen( acc: dict text int, key: text ) {
+		return acc.get( key ) == none ? acc.set( key, key.size ) : acc
+	}
+
+	three() {
+		return fill( [:], 3 )
+	}
+
+	boxes() {
+		return [ fill( [:], 2 ) ]
+	}
+
+	bump( dict: dict int int ) {
+		return dict.set( 7, 7 )
+	}
+
+	odd( n: int ) {
+		return n % 2 == 1
+	}
+
+	even( n: int ) {
+		return n % 2 == 0
+	}
+
+	shared() {
+		return ages
+	}
+
+	left() {
+		return shared.set( "bob", 30 ).set( "left", 1 )
+	}
+
+	right() {
+		return shared.set( "bob", 30 ).drop( "alice" )
+	}
+
+	action fold_builds_dict_in_place_like_copies() {
+		assert( fill( [:], 2000 ).keys.fold( put, [:] ) == fill( [:], 2000 ) )
+		assert( fill( [:], 2000 ).keys.filter( odd ).fold( cut, fill( [:], 2000 ) ) == fill( [:], 2000 ).keys.filter( even ).fold( put, [:] ) )
+		assert( fill( [:], 2000 ).keys.fold( cut, fill( [:], 2000 ) ).size == 0 )
+		assert( fill( [:], 2000 ).size == 2000 )
+		assert( [ "bb", "a", "bb", "ccc", "a" ].fold( first_seen, [:] ) == [ "bb": 2, "a": 1, "ccc": 3 ] )
+	}
+
+	action fold_never_touches_its_start() {
+		assert( [ "dave", "bob" ].fold( first_seen, ages ).size == 4 )
+		assert( ages.size == 3 )
+		assert( ages.get( "dave" ) == none )
+		assert( [ 1, 2 ].fold( cut, three ) == [ 3: 6 ] )
+		assert( three.size == 3 )
+		assert( [ 7 ].fold( put, three ).size == 4 )
+		assert( three.get( 7 ) == none )
+		assert( bump( boxes.at( 0 ) ).size == 3 )
+		assert( boxes.at( 0 ).size == 2 )
+	}
+
+	action chained_set_keeps_shared_dict() {
+		assert( left.size == 4 )
+		assert( right.size == 2 )
+		assert( left.get( "alice" ) == 25 )
+		assert( right.get( "left" ) == none )
+		assert( shared.size == 3 )
+		assert( shared == ages )
+		assert( [:].set( "a", 1 ).set( "b", 2 ).set( "a", 3 ).drop( "b" ) == [ "a": 3 ] )
+	}
+
 	action last_duplicate_wins() {
 		assert( [ "a": 1, "a": 2 ].get( "a" ) == 2 )
 		assert( [ "a": 1, "a": 2 ].size == 1 )
