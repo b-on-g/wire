@@ -182,6 +182,7 @@ typedef struct {
 
 extern int64_t wire_live;
 extern int wire_failures;
+extern wire_box* wire_owned;
 
 void* wire_pool_alloc( size_t size );
 void wire_pool_free( void* block, size_t size );
@@ -209,6 +210,7 @@ typedef struct {
 	wire_frame frame;
 	int scope;
 	uint64_t path;
+	wire_box* owned;
 } wire_trap;
 
 _Noreturn void wire_fail( wire_val reason, const char* where );
@@ -225,6 +227,7 @@ bool wire_respond( int64_t index, int64_t status, wire_val body );
 wire_val wire_text_lit( const char* bytes, int64_t len );
 wire_val wire_text_c( const char* bytes );
 wire_val wire_text_cat( wire_val left, wire_val right );
+wire_val wire_text_cat_own( wire_val left, wire_val right, bool own );
 int wire_text_cmp( wire_val left, wire_val right );
 int64_t wire_text_size( wire_val text );
 wire_val wire_text_trim( wire_val text );
@@ -247,6 +250,8 @@ wire_val wire_dict_new( const wire_type* type, const wire_val* pairs, int64_t co
 wire_val wire_dict_get( const wire_type* type, wire_val dict, wire_val key );
 wire_val wire_dict_set( const wire_type* type, wire_val dict, wire_val key, wire_val value );
 wire_val wire_dict_drop( const wire_type* type, wire_val dict, wire_val key );
+wire_val wire_dict_set_own( const wire_type* type, wire_val dict, wire_val key, wire_val value, bool own );
+wire_val wire_dict_drop_own( const wire_type* type, wire_val dict, wire_val key, bool own );
 int64_t wire_dict_size( wire_val dict );
 wire_val wire_dict_keys( const wire_type* type, wire_val dict );
 
@@ -261,6 +266,9 @@ void wire_list_run( wire_list_builder* builder, wire_val list, int64_t from, int
 wire_val wire_list_same( const wire_type* type, wire_val list );
 wire_val wire_list_at( const wire_type* type, wire_val list, int64_t at );
 wire_val wire_list_upsert_at( const wire_type* type, wire_val list, int64_t at, wire_val value );
+bool wire_list_alone( const wire_type* type, wire_val list, bool own );
+wire_val wire_list_upsert_at_own( const wire_type* type, wire_val list, int64_t at, wire_val value, bool own );
+void wire_list_cut( wire_val list, int64_t len );
 void wire_list_add( wire_list_builder* builder, wire_val item );
 void wire_list_add_all( wire_list_builder* builder, wire_val list );
 wire_val wire_list_end( wire_list_builder* builder );
@@ -332,6 +340,32 @@ WIRE_INLINE wire_val wire_list_drop_pure( const wire_type* type, wire_val list, 
 	}
 	wire_list_run( &builder, list, run, len );
 	return wire_list_end( &builder );
+}
+
+WIRE_INLINE wire_val wire_list_upsert_pure_own( const wire_type* type, wire_val list, wire_obj* owner, wire_calc calc, wire_kind kind, wire_val key, wire_val value, bool own ) {
+	return wire_list_upsert_at_own( type, list, wire_scan( list, owner, calc, kind, key, 0 ), value, own );
+}
+
+WIRE_INLINE wire_val wire_list_drop_pure_own( const wire_type* type, wire_val list, wire_obj* owner, wire_calc calc, wire_kind kind, wire_val key, bool own ) {
+	if( !wire_list_alone( type, list, own ) ) return wire_list_drop_pure( type, list, owner, calc, kind, key );
+	wire_list* items = ( wire_list* ) list.box;
+	int64_t len = items->len;
+	int64_t kept = 0;
+	for( int64_t i = 0; i < len; ++i ) {
+		wire_val out;
+		calc( owner, &items->items[ i ], NULL, &out );
+		if( kind == WIRE_BOOL ? out.b == key.b : out.i == key.i ) continue;
+		wire_val item = items->items[ i ];
+		items->items[ i ] = items->items[ kept ];
+		items->items[ kept++ ] = item;
+	}
+	for( int64_t i = kept; i < len; ++i ) wire_release( type->item, items->items[ i ] );
+	wire_list_cut( list, kept );
+	return list;
+}
+
+WIRE_INLINE bool wire_mine( wire_val value ) {
+	return value.box && value.box == wire_owned;
 }
 
 wire_obj* wire_obj_new( const wire_class* cls, bool root );

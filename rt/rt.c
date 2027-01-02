@@ -10,6 +10,7 @@
 
 int64_t wire_live = 0;
 int wire_failures = 0;
+wire_box* wire_owned = NULL;
 
 const wire_type wire_text_type = { WIRE_TEXT, NULL, 0, NULL };
 const wire_type wire_int_type = { WIRE_INT, NULL, 0, NULL };
@@ -339,6 +340,31 @@ wire_val wire_text_cat( wire_val left, wire_val right ) {
 	memcpy( text->bytes, a->bytes, a->len );
 	memcpy( text->bytes + a->len, b->bytes, b->len );
 	return wire_keep( &wire_text_type, ( wire_val ){ .box = &text->head } );
+}
+
+wire_val wire_text_cat_own( wire_val left, wire_val right, bool own ) {
+	wire_text* a = ( wire_text* ) left.box;
+	wire_text* b = ( wire_text* ) right.box;
+	if( !own || a->head.rc != 1 ) return wire_text_cat( left, right );
+
+	int64_t len = a->len + b->len;
+	if( sizeof( wire_text ) + len + 1 > a->head.size ) {
+		int64_t cap = len * 2 + 16;
+		wire_text* text = value_alloc( sizeof( wire_text ) + cap + 1, &wire_text_type );
+		text->len = len;
+		memcpy( text->bytes, a->bytes, a->len );
+		memcpy( text->bytes + a->len, b->bytes, b->len );
+		return wire_keep( &wire_text_type, ( wire_val ){ .box = &text->head } );
+	}
+
+	memmove( a->bytes + a->len, b->bytes, b->len );
+	a->len = len;
+	a->bytes[ len ] = 0;
+	a->hash = 0;
+	a->ascii = 0;
+	wire_mem_free( a->marks );
+	a->marks = NULL;
+	return left;
 }
 
 int wire_text_cmp( wire_val left, wire_val right ) {
@@ -725,6 +751,47 @@ wire_val wire_list_upsert_at( const wire_type* type, wire_val list, int64_t at, 
 	return wire_list_end( &builder );
 }
 
+bool wire_list_alone( const wire_type* type, wire_val list, bool own ) {
+	wire_list* items = ( wire_list* ) list.box;
+	if( !own || items->head.rc != 1 || items->head.type != type ) return false;
+	return items->store && items->store->rc == 1 && items->store->used == items->len;
+}
+
+void wire_list_cut( wire_val list, int64_t len ) {
+	wire_list* items = ( wire_list* ) list.box;
+	items->len = len;
+	items->store->used = len;
+	items->hash = 0;
+}
+
+wire_val wire_list_upsert_at_own( const wire_type* type, wire_val list, int64_t at, wire_val value, bool own ) {
+	if( !wire_list_alone( type, list, own ) ) return wire_list_upsert_at( type, list, at, value );
+	wire_list* items = ( wire_list* ) list.box;
+
+	if( at >= 0 ) {
+		if( wire_eq( type->item, items->items[ at ], value ) ) return list;
+		wire_retain( type->item, value );
+		wire_release( type->item, items->items[ at ] );
+		items->items[ at ] = value;
+		items->hash = 0;
+		return list;
+	}
+
+	wire_store* store = items->store;
+	if( store->cap == items->len ) {
+		int64_t cap = store->cap * 2;
+		store = pool_grow( store, store_size( store->cap ), store_size( cap ) );
+		store->cap = cap;
+		items->store = store;
+		items->items = store->items;
+	}
+
+	wire_retain( type->item, value );
+	items->items[ items->len ] = value;
+	wire_list_cut( list, items->len + 1 );
+	return list;
+}
+
 void wire_list_add( wire_list_builder* builder, wire_val item ) {
 	wire_list* list = list_out( builder );
 	list_reserve( builder, list, 1 );
@@ -873,19 +940,23 @@ wire_val wire_list_fold( const wire_type* type, wire_val list, wire_obj* owner, 
 	wire_retain( type, init );
 	int slot = hold( type, init, NULL );
 	int mark = scope.len;
+	wire_box* owned = wire_owned;
 
 	for( int64_t i = 0; i < own->len; ++i ) {
 		wire_val acc = scope.items[ slot ].value;
 		wire_val keys[ 2 ] = { acc, own->items[ i ] };
 		wire_val next;
-		if( member->pure ) member->calc( owner, keys, NULL, &next );
-		else next = wire_read( owner, member, keys, NULL );
+		if( member->pure ) {
+			wire_owned = boxed( type ) ? acc.box : NULL;
+			member->calc( owner, keys, NULL, &next );
+		} else next = wire_read( owner, member, keys, NULL );
 		wire_retain( type, next );
 		scope_end( mark );
 		wire_release( type, acc );
 		scope.items[ slot ].value = next;
 	}
 
+	wire_owned = owned;
 	return scope.items[ slot ].value;
 }
 
@@ -1372,6 +1443,46 @@ wire_val wire_dict_drop( const wire_type* type, wire_val dict, wire_val key ) {
 	return dict_box( type, root, own->len - 1, own->sum - dict_pair_hash( type, hash, old ) );
 }
 
+static bool dict_alone( const wire_type* type, wire_dict* dict, bool own ) {
+	if( !own || dict->head.rc != 1 ) return false;
+	if( dict->head.type == type ) return true;
+	if( dict->len ) return false;
+	dict->head.type = type;
+	return true;
+}
+
+wire_val wire_dict_set_own( const wire_type* type, wire_val dict, wire_val key, wire_val value, bool own ) {
+	wire_dict* box = ( wire_dict* ) dict.box;
+	if( !dict_alone( type, box, own ) ) return wire_dict_set( type, dict, key, value );
+
+	uint64_t hash = hash_of( type->field_types[ 0 ], key );
+	wire_hamt_change change;
+	wire_val old;
+	box->root = wire_hamt_set_own( type, box->root, hash, key, value, &change, &old );
+	if( change == WIRE_HAMT_REPLACED ) {
+		box->sum -= dict_pair_hash( type, hash, old );
+		wire_release( type->item, old );
+	}
+	if( change != WIRE_HAMT_SAME ) box->sum += dict_pair_hash( type, hash, value );
+	if( change == WIRE_HAMT_ADDED ) box->len += 1;
+	return dict;
+}
+
+wire_val wire_dict_drop_own( const wire_type* type, wire_val dict, wire_val key, bool own ) {
+	wire_dict* box = ( wire_dict* ) dict.box;
+	if( !dict_alone( type, box, own ) ) return wire_dict_drop( type, dict, key );
+
+	uint64_t hash = hash_of( type->field_types[ 0 ], key );
+	wire_hamt_change change;
+	wire_val old;
+	box->root = wire_hamt_drop_own( type, box->root, hash, key, &change, &old );
+	if( change == WIRE_HAMT_SAME ) return dict;
+	box->sum -= dict_pair_hash( type, hash, old );
+	box->len -= 1;
+	wire_release( type->item, old );
+	return dict;
+}
+
 int64_t wire_dict_size( wire_val dict ) {
 	return ( ( wire_dict* ) dict.box )->len;
 }
@@ -1740,6 +1851,7 @@ static wire_val fault_take( void ) {
 void wire_trap_begin( wire_trap* trap ) {
 	trap->scope = scope.len;
 	trap->path = effect_now();
+	trap->owned = wire_owned;
 	trap->frame.prev = rt.frame;
 	rt.frame = &trap->frame;
 }
@@ -1750,6 +1862,7 @@ void wire_trap_end( wire_trap* trap ) {
 
 wire_val wire_trap_catch( wire_trap* trap, const wire_type* type ) {
 	rt.frame = trap->frame.prev;
+	wire_owned = trap->owned;
 	scope_end( trap->scope );
 	wire_back( trap->path );
 	if( !rt.fault.box ) wire_wait();
@@ -1773,6 +1886,8 @@ static void calc( wire_id id, const wire_val* next ) {
 	rt.current = put ? none : id;
 
 	int mark_scope = scope.len;
+	wire_box* owned = wire_owned;
+	wire_owned = NULL;
 	wire_frame frame;
 	frame.prev = rt.frame;
 	rt.frame = &frame;
@@ -1780,6 +1895,7 @@ static void calc( wire_id id, const wire_val* next ) {
 	if( WIRE_SETJMP( frame.jump ) ) {
 		rt.frame = frame.prev;
 		rt.current = current;
+		wire_owned = owned;
 		scope_end( mark_scope );
 		node = node_of( id );
 		node->busy = false;
@@ -1814,6 +1930,7 @@ static void calc( wire_id id, const wire_val* next ) {
 
 	rt.frame = frame.prev;
 	rt.current = current;
+	wire_owned = owned;
 
 	wire_id kid;
 	bool has_kid = owning( member->type, out, &kid );
@@ -1912,7 +2029,10 @@ wire_val wire_read( wire_obj* obj, const wire_member* member, const wire_val* ke
 
 	if( member->pure && !next ) {
 		wire_val out;
+		wire_box* owned = wire_owned;
+		wire_owned = NULL;
 		member->calc( obj, keys, NULL, &out );
+		wire_owned = owned;
 		wire_retain( member->type, out );
 		return wire_keep( member->type, out );
 	}
@@ -2242,6 +2362,7 @@ static bool attempt( wire_task* task ) {
 	if( WIRE_SETJMP( frame.jump ) ) {
 		rt.frame = frame.prev;
 		rt.current = current;
+		wire_owned = NULL;
 		scope_end( mark_scope );
 		if( !rt.fault.box ) {
 			task->done = effects.done;

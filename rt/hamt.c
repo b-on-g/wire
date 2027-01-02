@@ -34,6 +34,16 @@ static void entry_retain( const wire_type* type, const wire_hamt_entry* entry ) 
 	wire_retain( type->item, entry->value );
 }
 
+static void entry_release( const wire_type* type, const wire_hamt_entry* entry ) {
+	wire_release( type->field_types[ 0 ], entry->key );
+	wire_release( type->item, entry->value );
+}
+
+static void node_free( wire_hamt* node ) {
+	wire_pool_free( node, size( node->count, node->nodes ) );
+	wire_live -= 1;
+}
+
 void wire_hamt_retain( wire_hamt* node ) {
 	if( node ) node->rc += 1;
 }
@@ -42,21 +52,19 @@ void wire_hamt_release( const wire_type* type, wire_hamt* node ) {
 	if( !node || --node->rc > 0 ) return;
 
 	for( int32_t i = 0; i < node->count; ++i ) {
-		wire_release( type->field_types[ 0 ], node->entries[ i ].key );
-		wire_release( type->item, node->entries[ i ].value );
+		entry_release( type, &node->entries[ i ] );
 	}
 
 	wire_hamt** kids = kids_of( node );
 	for( int32_t i = 0; i < node->nodes; ++i ) wire_hamt_release( type, kids[ i ] );
 
-	wire_pool_free( node, size( node->count, node->nodes ) );
-	wire_live -= 1;
+	node_free( node );
 }
 
-static wire_hamt* rebuild(
+static wire_hamt* reshape(
 	const wire_type* type, const wire_hamt* node, uint32_t data, uint32_t kids,
 	int32_t skip_entry, const wire_hamt_entry* put, int32_t put_at,
-	int32_t skip_kid, wire_hamt* kid, int32_t kid_at
+	int32_t skip_kid, wire_hamt* kid, int32_t kid_at, bool move
 ) {
 	wire_hamt* out = alloc( node->count - ( skip_entry >= 0 ) + ( put != NULL ), node->nodes - ( skip_kid >= 0 ) + ( kid != NULL ) );
 	out->data = data;
@@ -72,7 +80,7 @@ static wire_hamt* rebuild(
 		if( i == node->count ) break;
 		if( i == skip_entry ) continue;
 		out->entries[ at++ ] = node->entries[ i ];
-		entry_retain( type, &node->entries[ i ] );
+		if( !move ) entry_retain( type, &node->entries[ i ] );
 	}
 
 	wire_hamt** from = kids_of( node );
@@ -86,10 +94,27 @@ static wire_hamt* rebuild(
 		if( i == node->nodes ) break;
 		if( i == skip_kid ) continue;
 		into[ at++ ] = from[ i ];
-		from[ i ]->rc += 1;
+		if( !move ) from[ i ]->rc += 1;
 	}
 
+	if( move ) node_free( ( wire_hamt* ) node );
 	return out;
+}
+
+static wire_hamt* rebuild(
+	const wire_type* type, const wire_hamt* node, uint32_t data, uint32_t kids,
+	int32_t skip_entry, const wire_hamt_entry* put, int32_t put_at,
+	int32_t skip_kid, wire_hamt* kid, int32_t kid_at
+) {
+	return reshape( type, node, data, kids, skip_entry, put, put_at, skip_kid, kid, kid_at, false );
+}
+
+static wire_hamt* moved(
+	const wire_type* type, wire_hamt* node, uint32_t data, uint32_t kids,
+	int32_t skip_entry, const wire_hamt_entry* put, int32_t put_at,
+	int32_t skip_kid, wire_hamt* kid, int32_t kid_at
+) {
+	return reshape( type, node, data, kids, skip_entry, put, put_at, skip_kid, kid, kid_at, true );
 }
 
 static wire_hamt* two( const wire_type* type, uint32_t data, const wire_hamt_entry* first, const wire_hamt_entry* second ) {
@@ -303,4 +328,135 @@ int64_t wire_hamt_pairs( const wire_hamt* node, wire_val* out ) {
 	for( int32_t i = 0; i < node->nodes; ++i ) len += wire_hamt_pairs( kids[ i ], out + 2 * len );
 
 	return len;
+}
+
+static wire_hamt* replace( const wire_type* type, wire_hamt* node, int32_t i, const wire_hamt_entry* put, wire_hamt_change* change, wire_val* old ) {
+	wire_hamt_entry* entry = &node->entries[ i ];
+	if( wire_eq( type->item, entry->value, put->value ) ) return node;
+	*change = WIRE_HAMT_REPLACED;
+	*old = entry->value;
+	wire_retain( type->item, put->value );
+	entry->value = put->value;
+	return node;
+}
+
+static wire_hamt* set_any( const wire_type* type, wire_hamt* node, const wire_hamt_entry* put, int shift, wire_hamt_change* change, wire_val* old );
+
+static wire_hamt* set_own( const wire_type* type, wire_hamt* node, const wire_hamt_entry* put, int shift, wire_hamt_change* change, wire_val* old ) {
+	if( collision( node ) ) {
+		int32_t i = find_collision( type, node, put->key );
+		if( i >= 0 ) return replace( type, node, i, put, change, old );
+		*change = WIRE_HAMT_ADDED;
+		return moved( type, node, 0, 0, -1, put, node->count, -1, NULL, -1 );
+	}
+
+	uint32_t bit = 1u << ( ( put->hash >> shift ) & 31 );
+	int32_t i = bits( node->data & ( bit - 1 ) );
+	int32_t j = bits( node->kids & ( bit - 1 ) );
+
+	if( node->data & bit ) {
+		wire_hamt_entry* entry = &node->entries[ i ];
+		if( same_key( type, entry, put->hash, put->key ) ) return replace( type, node, i, put, change, old );
+		*change = WIRE_HAMT_ADDED;
+		wire_hamt* kid = pair( type, entry, put, shift + 5 );
+		entry_release( type, entry );
+		return moved( type, node, node->data & ~bit, node->kids | bit, i, NULL, -1, -1, kid, j );
+	}
+
+	if( node->kids & bit ) {
+		wire_hamt** kids = kids_of( node );
+		kids[ j ] = set_any( type, kids[ j ], put, shift + 5, change, old );
+		return node;
+	}
+
+	*change = WIRE_HAMT_ADDED;
+	return moved( type, node, node->data | bit, node->kids, -1, put, i, -1, NULL, -1 );
+}
+
+static wire_hamt* set_any( const wire_type* type, wire_hamt* node, const wire_hamt_entry* put, int shift, wire_hamt_change* change, wire_val* old ) {
+	if( node->rc == 1 ) return set_own( type, node, put, shift, change, old );
+	wire_hamt* next = set( type, node, put, shift, change, old );
+	if( next == node ) {
+		node->rc -= 1;
+		return node;
+	}
+	if( *change == WIRE_HAMT_REPLACED ) wire_retain( type->item, *old );
+	wire_hamt_release( type, node );
+	return next;
+}
+
+wire_hamt* wire_hamt_set_own( const wire_type* type, wire_hamt* node, uint64_t hash, wire_val key, wire_val value, wire_hamt_change* change, wire_val* old ) {
+	wire_hamt_entry put = { hash, key, value };
+	*change = WIRE_HAMT_SAME;
+	if( node ) return set_any( type, node, &put, 0, change, old );
+	*change = WIRE_HAMT_ADDED;
+	return rebuild( type, &empty, 1u << ( hash & 31 ), 0, -1, &put, 0, -1, NULL, -1 );
+}
+
+static wire_hamt* drop_any( const wire_type* type, wire_hamt* node, uint64_t hash, wire_val key, int shift, wire_hamt_change* change, wire_val* old );
+
+static wire_hamt* drop_own( const wire_type* type, wire_hamt* node, uint64_t hash, wire_val key, int shift, wire_hamt_change* change, wire_val* old ) {
+	if( collision( node ) ) {
+		int32_t i = find_collision( type, node, key );
+		if( i < 0 ) return node;
+		*change = WIRE_HAMT_DROPPED;
+		*old = node->entries[ i ].value;
+		wire_release( type->field_types[ 0 ], node->entries[ i ].key );
+		return moved( type, node, 0, 0, i, NULL, -1, -1, NULL, -1 );
+	}
+
+	uint32_t bit = 1u << ( ( hash >> shift ) & 31 );
+	int32_t i = bits( node->data & ( bit - 1 ) );
+	int32_t j = bits( node->kids & ( bit - 1 ) );
+
+	if( node->data & bit ) {
+		if( !same_key( type, &node->entries[ i ], hash, key ) ) return node;
+		*change = WIRE_HAMT_DROPPED;
+		*old = node->entries[ i ].value;
+		wire_release( type->field_types[ 0 ], node->entries[ i ].key );
+		if( single( node ) ) {
+			node_free( node );
+			return NULL;
+		}
+		return moved( type, node, node->data & ~bit, node->kids, i, NULL, -1, -1, NULL, -1 );
+	}
+
+	if( !( node->kids & bit ) ) return node;
+
+	wire_hamt** kids = kids_of( node );
+	wire_hamt* next = drop_any( type, kids[ j ], hash, key, shift + 5, change, old );
+
+	if( *change == WIRE_HAMT_SAME ) return node;
+
+	if( !single( next ) ) {
+		kids[ j ] = next;
+		return node;
+	}
+
+	if( shift > 0 && node->count == 0 && node->nodes == 1 ) {
+		node_free( node );
+		return next;
+	}
+
+	wire_hamt* out = moved( type, node, node->data | bit, node->kids & ~bit, -1, &next->entries[ 0 ], i, j, NULL, -1 );
+	wire_hamt_release( type, next );
+	return out;
+}
+
+static wire_hamt* drop_any( const wire_type* type, wire_hamt* node, uint64_t hash, wire_val key, int shift, wire_hamt_change* change, wire_val* old ) {
+	if( node->rc == 1 ) return drop_own( type, node, hash, key, shift, change, old );
+	wire_hamt* next = drop( type, node, hash, key, shift, change, old );
+	if( next == node ) {
+		node->rc -= 1;
+		return node;
+	}
+	if( *change == WIRE_HAMT_DROPPED ) wire_retain( type->item, *old );
+	wire_hamt_release( type, node );
+	return next;
+}
+
+wire_hamt* wire_hamt_drop_own( const wire_type* type, wire_hamt* node, uint64_t hash, wire_val key, wire_hamt_change* change, wire_val* old ) {
+	*change = WIRE_HAMT_SAME;
+	if( !node ) return NULL;
+	return drop_any( type, node, hash, key, 0, change, old );
 }
