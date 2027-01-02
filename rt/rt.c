@@ -481,12 +481,16 @@ wire_val wire_text_slice( wire_val text, int64_t from, int64_t to ) {
 	if( to < from ) to = from;
 	int64_t begin = byte_at( own, from );
 	int64_t end = byte_at( own, to );
-	return wire_text_temp( own->bytes + begin, end - begin );
+	wire_val out = wire_text_temp( own->bytes + begin, end - begin );
+	if( own->ascii == 1 ) ( ( wire_text* ) out.box )->ascii = 1;
+	return out;
 }
 
 static int64_t search( wire_text* text, wire_text* part, int64_t from ) {
 	if( part->len == 0 ) return from;
+	char first = part->bytes[ 0 ];
 	for( int64_t i = from; i + part->len <= text->len; ++i ) {
+		if( text->bytes[ i ] != first ) continue;
 		if( memcmp( text->bytes + i, part->bytes, part->len ) == 0 ) return i;
 	}
 	return -1;
@@ -1233,35 +1237,48 @@ static wire_id alloc( wire_node_kind kind, const wire_id* owner, bool root ) {
 	return id;
 }
 
-static void track( wire_id dep ) {
-	if( !get( rt.current ) ) return;
+static void track( wire_id dep, wire_node* node ) {
 	wire_id sub = rt.current;
+	wire_node* reader = get( sub );
+	if( !reader ) return;
 	if( same( sub, dep ) ) return;
-	wire_links* pubs = &node_of( sub )->pubs;
-	wire_links* subs = &node_of( dep )->subs;
+	wire_links* pubs = &reader->pubs;
+	wire_links* subs = &node->subs;
 	bool linked = subs->len < pubs->len ? links_has( subs, sub ) : links_has( pubs, dep );
 	if( linked ) return;
 	links_push( pubs, ( wire_link ){ dep.idx, ( uint32_t ) subs->len } );
 	links_push( subs, ( wire_link ){ sub.idx, ( uint32_t ) pubs->len - 1 } );
 }
 
-static void mark( wire_id start, wire_state state ) {
-	wire_node* first = get( start );
-	if( !first || first->state >= state ) return;
-	wire_state was = first->state;
-	first->state = state;
-	if( was != FRESH ) return;
-
+static void mark_subs( wire_node* first ) {
 	wire_ids* stack = &rt.marks;
 	stack->len = 0;
-	for( int i = 0; i < first->subs.len; ++i ) ids_push( stack, link_id( links_at( &first->subs )[ i ] ) );
+	for( int i = 0; i < first->subs.len; ++i ) {
+		wire_link link = links_at( &first->subs )[ i ];
+		if( slot_of( link.idx )->state == FRESH ) ids_push( stack, ( wire_id ){ link.idx, 0 } );
+	}
 
 	while( stack->len ) {
-		wire_node* node = get( ids_at( stack )[ --stack->len ] );
-		if( !node || node->state != FRESH ) continue;
+		wire_node* node = slot_of( ids_at( stack )[ --stack->len ].idx );
+		if( node->state != FRESH ) continue;
 		node->state = DOUBT;
-		for( int i = 0; i < node->subs.len; ++i ) ids_push( stack, link_id( links_at( &node->subs )[ i ] ) );
+		for( int i = 0; i < node->subs.len; ++i ) {
+			wire_link link = links_at( &node->subs )[ i ];
+			if( slot_of( link.idx )->state == FRESH ) ids_push( stack, ( wire_id ){ link.idx, 0 } );
+		}
 	}
+}
+
+static void mark_node( wire_node* first ) {
+	if( first->state == STALE ) return;
+	wire_state was = first->state;
+	first->state = STALE;
+	if( was == FRESH && first->subs.len ) mark_subs( first );
+}
+
+static void mark( wire_id start ) {
+	wire_node* first = get( start );
+	if( first ) mark_node( first );
 }
 
 static void leave_pubs( wire_links* pubs ) {
@@ -1290,8 +1307,13 @@ static void adopt( wire_id owner, wire_id kid ) {
 static void destroy( wire_id id );
 
 static void release_kids( wire_id id, const wire_id* keep ) {
-	wire_ids kids = ids_take( &node_of( id )->kids );
-	node_of( id )->kids_gone = 0;
+	wire_node* host = node_of( id );
+	if( !host->kids.len && !keep ) {
+		host->kids_gone = 0;
+		return;
+	}
+	wire_ids kids = ids_take( &host->kids );
+	host->kids_gone = 0;
 	bool kept = false;
 	for( int i = 0; i < kids.len; ++i ) {
 		if( keep && same( *keep, ids_at( &kids )[ i ] ) ) kept = true;
@@ -1519,7 +1541,12 @@ wire_val wire_dict_keys( const wire_type* type, wire_val dict ) {
 	return wire_list_end( &builder );
 }
 
+static bool key_scalar( const wire_member* member ) {
+	return member->keys == 1 && ( member->key_types[ 0 ]->kind == WIRE_INT || member->key_types[ 0 ]->kind == WIRE_OBJECT );
+}
+
 static uint64_t keys_hash( const wire_member* member, const wire_val* keys ) {
+	if( key_scalar( member ) ) return mix( 0, ( member->key_types[ 0 ]->kind == WIRE_INT ? ( uint64_t ) keys[ 0 ].i : ( uint64_t ) ( uintptr_t ) keys[ 0 ].obj ) * 0x9e3779b97f4a7c15ull );
 	uint64_t hash = 0;
 	for( int i = 0; i < member->keys; ++i ) hash = mix( hash, hash_of( member->key_types[ i ], keys[ i ] ) );
 	return hash;
@@ -1698,7 +1725,7 @@ static void destroy( wire_id id ) {
 	for( int i = 0; i < subs.len; ++i ) {
 		wire_link link = links_at( &subs )[ i ];
 		pubs_cut( slot_of( link.idx ), link.back );
-		mark( link_id( link ), STALE );
+		mark_node( slot_of( link.idx ) );
 	}
 
 	for( int i = 0; i < kids.len; ++i ) destroy( ids_at( &kids )[ i ] );
@@ -1802,18 +1829,18 @@ void wire_wait_on( wire_waiters* waiters ) {
 void wire_wake_all( wire_waiters* waiters ) {
 	wire_waiters all = *waiters;
 	*waiters = ( wire_waiters ){ 0 };
-	for( int i = 0; i < all.len; ++i ) mark( all.items[ i ], STALE );
+	for( int i = 0; i < all.len; ++i ) mark( all.items[ i ] );
 	wire_mem_free( all.items );
 }
 
 void wire_stale( wire_obj* obj, const wire_member* member, const wire_val* keys ) {
 	wire_map* map = &obj->maps[ member->slot ];
 	if( !keys ) {
-		for( int i = 0; i < map->len; ++i ) mark( map->items[ i ].atom, STALE );
+		for( int i = 0; i < map->len; ++i ) mark( map->items[ i ].atom );
 		return;
 	}
 	int found = map_find( map, member, keys );
-	if( found >= 0 ) mark( map->items[ found ].atom, STALE );
+	if( found >= 0 ) mark( map->items[ found ].atom );
 }
 
 static void say_failed( const char* where, wire_val reason ) {
@@ -1919,7 +1946,7 @@ static void calc( wire_id id, const wire_val* next ) {
 		release_kids( id, NULL );
 		if( changed ) {
 			node = node_of( id );
-			for( int i = 0; i < node->subs.len; ++i ) mark( link_id( links_at( &node->subs )[ i ] ), STALE );
+			for( int i = 0; i < node->subs.len; ++i ) mark_node( slot_of( links_at( &node->subs )[ i ].idx ) );
 		}
 		if( !put ) touch( id );
 		return;
@@ -1959,10 +1986,10 @@ static void calc( wire_id id, const wire_val* next ) {
 
 	if( changed ) {
 		node = node_of( id );
-		for( int i = 0; i < node->subs.len; ++i ) mark( link_id( links_at( &node->subs )[ i ] ), STALE );
+		for( int i = 0; i < node->subs.len; ++i ) mark_node( slot_of( links_at( &node->subs )[ i ].idx ) );
 	}
 
-	if( !put ) touch( id );
+	if( !put && !node_of( id )->subs.len ) touch( id );
 }
 
 static void refresh( wire_id id ) {
@@ -2018,6 +2045,7 @@ void wire_obj_destroy( wire_obj* obj ) {
 }
 
 static bool keys_eq( const wire_member* member, const wire_val* left, const wire_val* right ) {
+	if( key_scalar( member ) ) return member->key_types[ 0 ]->kind == WIRE_INT ? left[ 0 ].i == right[ 0 ].i : left[ 0 ].obj == right[ 0 ].obj;
 	for( int i = 0; i < member->keys; ++i ) {
 		if( !wire_eq( member->key_types[ i ], left[ i ], right[ i ] ) ) return false;
 	}
@@ -2038,15 +2066,19 @@ wire_val wire_read( wire_obj* obj, const wire_member* member, const wire_val* ke
 	}
 
 	wire_id id = none;
+	wire_node* node = NULL;
 	wire_id owner = obj->node;
 
 	if( member->keys ) {
 		wire_map* map = &obj->maps[ member->slot ];
 		int found = map_find( map, member, keys );
-		if( found >= 0 ) id = map->items[ found ].atom;
-		if( !get( id ) ) {
+		if( found >= 0 ) {
+			id = map->items[ found ].atom;
+			node = get( id );
+		}
+		if( !node ) {
 			id = alloc( NODE_ATOM, &owner, false );
-			wire_node* node = node_of( id );
+			node = slot_of( id.idx );
 			wire_val* copy = member->keys == 1 ? &node->key : wire_grow( NULL, sizeof( wire_val ) * member->keys );
 			for( int i = 0; i < member->keys; ++i ) {
 				copy[ i ] = keys[ i ];
@@ -2062,10 +2094,11 @@ wire_val wire_read( wire_obj* obj, const wire_member* member, const wire_val* ke
 		}
 	} else {
 		id = obj->atoms[ member->slot ];
-		if( !get( id ) ) {
+		node = get( id );
+		if( !node ) {
 			id = alloc( NODE_ATOM, &owner, false );
 			obj->atoms[ member->slot ] = id;
-			wire_node* node = node_of( id );
+			node = slot_of( id.idx );
 			node->obj = obj;
 			node->member = member;
 			node->solid = member->solid;
@@ -2074,12 +2107,14 @@ wire_val wire_read( wire_obj* obj, const wire_member* member, const wire_val* ke
 
 	if( next ) {
 		calc( id, next );
+		node = node_of( id );
 	} else {
-		track( id );
-		refresh( id );
+		track( id, node );
+		if( node->state != FRESH || node->busy ) {
+			refresh( id );
+			node = node_of( id );
+		}
 	}
-
-	wire_node* node = node_of( id );
 	if( node->waiting ) wire_wait();
 	if( node->failed ) {
 		wire_fault* fault = fault_of( id.idx );
@@ -2131,6 +2166,8 @@ static struct {
 	uint32_t gen;
 	uint64_t path;
 	int slot;
+	wire_done* spare;
+	int spare_cap;
 } effects = { .gen = 1 };
 
 static uint32_t effect_hash( uint64_t path, uint32_t place, uint32_t rep ) {
@@ -2262,7 +2299,11 @@ static void effects_drop( void ) {
 	for( int i = 0; i < effects.len; ++i ) {
 		if( effects.done[ i ].text ) wire_release( &wire_text_type, ( wire_val ){ .box = ( wire_box* ) ( intptr_t ) effects.done[ i ].result } );
 	}
-	wire_mem_free( effects.done );
+	if( effects.spare ) wire_mem_free( effects.done );
+	else {
+		effects.spare = effects.done;
+		effects.spare_cap = effects.cap;
+	}
 	effects.done = NULL;
 	effects.len = 0;
 	effects.cap = 0;
@@ -2346,6 +2387,11 @@ static bool attempt( wire_task* task ) {
 	effects.done = task->done;
 	effects.len = task->len;
 	effects.cap = task->cap;
+	if( !effects.done && effects.spare ) {
+		effects.done = effects.spare;
+		effects.cap = effects.spare_cap;
+		effects.spare = NULL;
+	}
 	effects.prior = task->len;
 	effects_begin();
 
